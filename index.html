@@ -914,10 +914,12 @@ async function sincronizza(manuale){
       await importa(files, {dalleEmail:true, silenzioso:true});
       for (const a of presi) await chiama('segnaImportato', {fileId:a.fileId});
     }
-    if (!SYNC.accountFatti && DOCS.some(d => !d.account)){
+    if (!SYNC.accountFatti2){
       try { const pr = await chiama('proprietari'); const mappa = {}; for (const x of pr.lista) if (x.account) mappa[x.nome] = x.account;
-        for (const d of DOCS) if (!d.account && mappa[d.nomeOriginale]){ d.account = mappa[d.nomeOriginale]; await salvaDoc(d); }
-        SYNC.accountFatti = true; await kvSet('sync', SYNC); } catch(e){ console.warn(e); }
+        if (Object.keys(mappa).length){
+          for (const d of DOCS){ const acc = mappa[d.nomeOriginale] || null; if ((d.account || null) !== acc){ d.account = acc; await salvaDoc(d); } }
+          SYNC.accountFatti2 = true; await kvSet('sync', SYNC);
+        } } catch(e){ console.warn(e); }
     }
     ultimoSync = Date.now();
   } catch(e){
