@@ -45,6 +45,8 @@ nav button.on{background:var(--verde);color:#fff;border-color:var(--verde)}
 .chip.verde{background:var(--verde2);color:var(--verde)}
 .chip.blu{background:#e5effa;color:#2563a8}
 .totale{display:flex;justify-content:space-between;align-items:center;font-weight:700;background:var(--verde);color:#fff;border-radius:14px;padding:14px;margin-bottom:10px}
+#blocco{position:fixed;inset:0;z-index:999;background:var(--sfondo);display:flex;align-items:center;justify-content:center;text-align:center;padding:20px}
+#blocco[hidden]{display:none}#blocco input{max-width:200px;text-align:center;font-size:22px;letter-spacing:6px;margin:16px auto 8px;display:block}
 .mese{font-weight:700;color:var(--grigio);margin:16px 4px 6px;text-transform:capitalize}
 .modi{display:flex;gap:6px;margin-bottom:10px}.modi button{flex:1}.modi button.on{background:var(--verde);color:#fff;border-color:var(--verde)}
 .gruppo .riga{align-items:baseline}.rigaDoc{border-top:1px solid var(--bordo);padding:8px 0;cursor:pointer}.rigaDoc:first-of-type{margin-top:6px}
@@ -93,6 +95,9 @@ h3{margin:4px 0 8px}
   <main id="vista"></main>
 </div>
 
+<div id="blocco" hidden><div><div style="font-size:48px">🔒</div><h2>Bollette e Pagamenti</h2><p id="bloccoMsg">App bloccata</p>
+  <button class="pieno" id="bloccoImpronta">Sblocca con impronta</button>
+  <div id="bloccoPinBox"><input id="bloccoPin" type="password" inputmode="numeric" placeholder="PIN" autocomplete="off"><button class="pieno" id="bloccoOk">Sblocca</button></div></div></div>
 <dialog id="dlg"><div class="dtesta"><span id="dlgTitolo"></span><span id="dlgConta"></span></div><div class="dcorpo" id="dlgCorpo"></div></dialog>
 <div id="toast"></div>
 
@@ -365,7 +370,29 @@ function dettagliExtra(testoOriginale, nome, tipo, fornitore){
   }
   return r;
 }
+// Rate: Cofidis (tabella delle rate) e Klarna (pagato / da pagare)
+function datiPiano(testo){
+  const t = (testo||'').replace(/\s+/g,' ');
+  const tl = t.toLowerCase();
+  const n = x => aNumero(x);
+  if (/cofidis/.test(tl) && /rate pagate/.test(tl)){
+    const righe = [], re = /(\d{2}\/\d{2}\/\d{4}) € ?([\d.]+,\d{2}) € ?([\d.]+,\d{2}) (\d+) ?\/ ?(\d+) (\d{2}\/\d{2}\/ ?\d{3,4}\s?\d?)/g;
+    let m; while ((m = re.exec(t))){ const u = m[6].replace(/\s/g,''); righe.push({acquisto: m[1], totale: n(m[2]), rata: n(m[3]), pagate: +m[4], tot: +m[5], ultima: u}); }
+    const f = /fido residuo\)? ?€ ?([\d.]+,\d{2}) ?€ ?([\d.]+,\d{2}) ?€ ?([\d.]+,\d{2})/i.exec(t);
+    return {tipo:'cofidis', righe, fido: f ? n(f[1]) : null, utilizzato: f ? n(f[2]) : null, disponibile: f ? n(f[3]) : null};
+  }
+  if (/klarna/.test(tl)){
+    const neg = /(?:pagamento|pagamenti) (?:programmato |ricevuto |)per ([a-z0-9][\w .&'-]{1,30}?)(?= da:| riepilogo|[.,!]| il | sta | è )/i.exec(t);
+    const h = /\*{4} ?\d{4} ([\d.]+,\d{2}) ?€ ([\d.]+,\d{2}) ?€/.exec(t.slice(0, 300));
+    const nr = /paga in (\d+) rate/i.exec(t);
+    return {tipo:'klarna', negozio: neg ? maiuscole(neg[1]) : '', pagato: h ? n(h[1]) : null, residuo: h ? n(h[2]) : null,
+      rate: nr ? +nr[1] : null, completato: /piano di pagamento [eè] completato|ultimo pagamento/i.test(t)};
+  }
+  return null;
+}
 function completaInfo(info, testo, nome){
+  const pz = datiPiano(testo); if (pz) info.piano = pz;
+  const om = /ogni (\d+) mes/i.exec(testo||''); if (om) info.ogniMesi = +om[1];
   Object.assign(info, dettagliExtra(testo, nome, info.tipo, info.fornitore));
   // il fornitore scritto nell'oggetto dell'email vince (es. "COFIDIS - Rendiconto" anche se nel testo c'è Amazon)
   const ogg = (info.oggetto || '').toLowerCase();
@@ -822,6 +849,7 @@ function scheda(d){
     chip += g < 0 && d.addebitoAuto ? '<span class="chip blu">già addebitata? premi Pagata</span>' : g < 0 ? `<span class="chip rosso">scaduta da ${-g} gg</span>` : g === 0 ? '<span class="chip rosso">scade oggi</span>' : g <= 7 ? `<span class="chip arancio">scade tra ${g} gg</span>` : '<span class="chip">da pagare</span>'; }
   else chip += '<span class="chip">da pagare</span>';
   if (d.addebitoAuto && d.stato !== 'pagata' && !(d.scadenza && giorniA(d.scadenza) < 0)) chip += '<span class="chip blu">addebito automatico</span>';
+  chip += chipAnomalia(d);
   const sotto = (d.account ? `📧 ${esc(d.account.split('@')[0])} · ` : '') + (d.tipo === 'promemoria' ? `${esc(d.categoria)} · scad. ${dataIt(d.scadenza)}` : d.tipo === 'entrata' ? `${esc(d.categoria)} · ricevuto il ${dataIt(d.dataDoc)}` : d.tipo === 'pagamento' ? `${esc(d.categoria)} · pagato il ${dataIt(d.dataDoc)}` : `${esc(d.categoria)} · ${d.scadenza ? 'scad. ' + dataIt(d.scadenza) : 'del ' + dataIt(d.dataDoc)}`)
     + (d.tipo === 'bolletta' && d.periodoDa ? `<br>📅 Periodo: <b style="color:var(--testo)">${periodoTesto(d)}</b>` : '')
     + (d.pagatoA || d.pagatoCon ? '<br>' + [d.pagatoA ? '🏪 ' + esc(d.pagatoA) : '', d.pagatoCon ? '💳 ' + esc(d.pagatoCon) : ''].filter(Boolean).join(' · ') : '');
@@ -849,10 +877,22 @@ function vistaDaPagare(){
   return h + aperte.map(scheda).join('');
 }
 
+// bolletta molto più cara della media delle precedenti dello stesso fornitore
+function anomalia(d){
+  if (d.tipo !== 'bolletta' || d.importo == null || !d.fornitore) return null;
+  const quando = x => x.scadenza || x.dataDoc || '';
+  const prima = DOCS.filter(x => x.tipo==='bolletta' && x.id!==d.id && x.fornitore===d.fornitore && x.importo != null && quando(x) < quando(d))
+    .sort((a,b)=>quando(b).localeCompare(quando(a))).slice(0, 6);
+  if (prima.length < 2) return null;
+  const media = prima.reduce((s,x)=>s+x.importo,0) / prima.length;
+  const pct = Math.round((d.importo / media - 1) * 100);
+  return pct >= 30 && d.importo - media >= 10 ? {pct, media} : null;
+}
+function chipAnomalia(d){ const a = anomalia(d); return a ? `<span class="chip rosso" title="Media delle ultime: ${euro(a.media)}">📈 +${a.pct}% rispetto al solito</span>` : ''; }
 function meseDi(d){ return ((d.tipo==='bolletta' || d.tipo==='promemoria') ? (d.scadenza || d.dataDoc) : d.dataDoc || d.dataEmail || '').slice(0,7); }
 function rigaArch(d){
   const r = d.ricevutaId ? DOCS.find(x=>x.id===d.ricevutaId) : null;
-  const ctrl = d.daControllare ? ' <span class="chip blu">da controllare</span>' : '';
+  const ctrl = (d.daControllare ? ' <span class="chip blu">da controllare</span>' : '') + (chipAnomalia(d) ? ' ' + chipAnomalia(d) : '');
 
   let su = '', giu = '', imp = euro(d.importo), cl = '';
   if (d.tipo === 'bolletta'){
@@ -935,7 +975,67 @@ function barre(coppie){
   const max = Math.max(...coppie.map(c=>c[1]), 1);
   return coppie.map(([et,v])=>`<div class="barra"><span class="et">${esc(et)}</span><span class="bg"><span class="fg" style="display:block;width:${(v/max*100).toFixed(1)}%"></span></span><span class="val">${euro(v)}</span></div>`).join('');
 }
+function giorniTra(a, b){ return Math.round((new Date(b+'T12:00') - new Date(a+'T12:00')) / 86400000); }
+function sezioneAbbonamenti(){
+  const docs = DOCS.filter(d => d.categoria === 'Abbonamenti' && (d.tipo === 'pagamento' || d.tipo === 'promemoria') && d.fornitore);
+  if (!docs.length) return '';
+  const perF = {}; for (const d of docs) (perF[d.fornitore] = perF[d.fornitore] || []).push(d);
+  const righe = [];
+  for (const f in perF){
+    const pag = perF[f].filter(d => d.tipo === 'pagamento' && d.dataDoc && d.importo != null).sort((a,b)=>a.dataDoc.localeCompare(b.dataDoc));
+    const prom = perF[f].filter(d => d.tipo === 'promemoria' && d.scadenza).sort((a,b)=>b.scadenza.localeCompare(a.scadenza))[0];
+    const ultimo = pag[pag.length-1] || prom;
+    if (!ultimo) continue;
+    const importo = (prom && prom.scadenza >= oggi() && prom.importo != null) ? prom.importo : ultimo.importo;
+    let gg = null;
+    const om = perF[f].map(d => d.ogniMesi).find(Boolean);
+    if (om) gg = om * 30.4;
+    else if (pag.length >= 2){ const diff = pag.slice(1).map((d,i)=>giorniTra(pag[i].dataDoc, d.dataDoc)).filter(x=>x > 5).sort((a,b)=>a-b); if (diff.length) gg = diff[Math.floor(diff.length/2)]; }
+    const freq = !gg ? null : gg <= 40 ? 'al mese' : gg <= 110 ? 'ogni 3 mesi' : gg <= 200 ? 'ogni 6 mesi' : 'all\'anno';
+    const mesi = !gg ? null : gg <= 40 ? 1 : gg <= 110 ? 3 : gg <= 200 ? 6 : 12;
+    const dataUlt = pag.length ? pag[pag.length-1].dataDoc : null;
+    let prossimo = prom && prom.scadenza >= oggi() ? prom.scadenza : null;
+    if (!prossimo && dataUlt && gg){ const d = new Date(dataUlt+'T12:00'); d.setMonth(d.getMonth() + mesi); prossimo = d.toISOString().slice(0,10); }
+    const attivo = !dataUlt ? !!(prom && prom.scadenza >= oggi()) : giorniTra(dataUlt, oggi()) <= (gg ? gg * 1.6 : 400);
+    righe.push({f, importo, freq, mesi, prossimo, attivo, n: pag.length, cat: ultimo.categoria});
+  }
+  if (!righe.length) return '';
+  righe.sort((a,b) => (b.attivo - a.attivo) || (a.prossimo||'9').localeCompare(b.prossimo||'9'));
+  const attivi = righe.filter(r => r.attivo && r.mesi && r.importo != null);
+  const alMese = attivi.reduce((s,r)=>s + r.importo / r.mesi, 0);
+  return `<div class="card"><h3>📺 I tuoi abbonamenti</h3>
+    ${attivi.length ? `<div class="riga" style="justify-content:space-between;margin-bottom:6px"><span>Costo totale</span><b>${euro(alMese)} al mese · ${euro(alMese*12)} all'anno</b></div>` : ''}
+    ${righe.map(r => `<div class="rigaDoc" style="cursor:default${r.attivo ? '' : ';opacity:.55'}"><div class="rd1"><span><b>${esc(r.f)}</b>${r.attivo ? '' : ' · forse disdetto'}</span><b>${euro(r.importo)}${r.freq ? ' ' + r.freq : ''}</b></div>
+      <div class="rd2">${r.prossimo && r.attivo ? '🔄 Prossimo rinnovo: ' + dataIt(r.prossimo) + ' · ' : ''}${r.n} pagament${r.n === 1 ? 'o' : 'i'} trovat${r.n === 1 ? 'o' : 'i'}${r.freq ? '' : ' · frequenza ancora sconosciuta'}</div></div>`).join('')}
+  </div>`;
+}
+function sezioneRate(){
+  let h = '';
+  // Cofidis: ultimo rendiconto
+  const cof = DOCS.filter(d => d.piano && d.piano.tipo === 'cofidis').sort((a,b)=>(b.dataEmail||b.dataDoc||'').localeCompare(a.dataEmail||a.dataDoc||''))[0];
+  if (cof){
+    const p = cof.piano;
+    const righe = p.righe.map(r => { const mancano = r.tot - r.pagate; return `<div class="rigaDoc" style="cursor:default"><div class="rd1"><span>Acquisto del ${r.acquisto} · ${euro(r.totale)}</span><b>${euro(r.rata)} al mese</b></div>
+      <div class="rd2">Rate pagate ${r.pagate} su ${r.tot} · mancano ${mancano} (circa ${euro(mancano * r.rata)}) · ultima rata ${r.ultima}</div></div>`; }).join('');
+    const tot = p.righe.reduce((s,r)=>s + (r.tot - r.pagate) * r.rata, 0);
+    h += `<div class="card"><h3>💳 Cofidis</h3>
+      ${p.righe.length ? `<div class="riga" style="justify-content:space-between;margin-bottom:6px"><span>Ancora da pagare</span><b>circa ${euro(tot)}</b></div>` : ''}${righe}
+      ${p.fido != null ? `<p class="nota">Fido ${euro(p.fido)} · usato ${euro(p.utilizzato)} · disponibile ${euro(p.disponibile)} — dati del rendiconto del ${dataIt(cof.dataEmail || cof.dataDoc)}</p>` : ''}</div>`;
+  }
+  // Klarna: un piano per negozio
+  const kl = DOCS.filter(d => d.piano && d.piano.tipo === 'klarna' && d.piano.negozio);
+  const perN = {}; for (const d of kl) (perN[d.piano.negozio] = perN[d.piano.negozio] || []).push(d);
+  const piani = Object.keys(perN).map(n => { const ds = perN[n].sort((a,b)=>(b.dataDoc||'').localeCompare(a.dataDoc||'')); const fatto = ds.some(d=>d.piano.completato); const conImporti = ds.find(d=>d.piano.residuo != null && d.tipo === 'pagamento') || ds.find(d=>d.piano.residuo != null);
+    const prom = DOCS.filter(d => d.tipo==='promemoria' && d.fornitore==='Klarna' && d.pagatoA===n && d.stato!=='pagata' && d.scadenza >= oggi()).sort((a,b)=>a.scadenza.localeCompare(b.scadenza))[0];
+    return {n, fatto, pagato: conImporti && conImporti.piano.pagato, residuo: fatto ? 0 : conImporti && conImporti.piano.residuo, prom}; });
+  if (piani.length) h += `<div class="card"><h3>💳 Klarna</h3>${piani.map(p => `<div class="rigaDoc" style="cursor:default"><div class="rd1"><span><b>${esc(p.n)}</b></span><b>${p.fatto ? '✅ finito' : 'mancano ' + euro(p.residuo)}</b></div>
+    <div class="rd2">${p.pagato != null ? 'Pagato ' + euro(p.pagato) : ''}${p.prom ? ' · prossima rata ' + euro(p.prom.importo) + ' il ' + dataIt(p.prom.scadenza) : ''}</div></div>`).join('')}</div>`;
+  return h;
+}
 function vistaRiepilogo(){
+  return sezioneAbbonamenti() + sezioneRate() + vistaRiepilogoSpese();
+}
+function vistaRiepilogoSpese(){
   const anni = [...new Set(DOCS.map(d=>(d.dataDoc||'').slice(0,4)).filter(Boolean))].sort().reverse();
   const anno = filtri.annoRiep && anni.includes(filtri.annoRiep) ? filtri.annoRiep : (anni[0] || String(new Date().getFullYear()));
   // spese = bollette + ricevute senza bolletta (abbonamenti, bollo, acquisti…)
@@ -980,6 +1080,10 @@ async function vistaImpostazioni(){
     <p class="nota">Quando scrivi un fornitore nuovo l'app lo impara e la prossima volta lo riconosce da sola.</p>
     ${FORN_EXTRA.length ? FORN_EXTRA.map((f,i)=>`<div class="riga" style="margin:6px 0"><span class="grande">${esc(f.nome)} <span class="sotto">· ${esc(f.categoria)}</span></span><button class="piccolo rosso" data-togli="${i}">Togli</button></div>`).join('') : '<p class="nota">Ancora nessuno.</p>'}
   </div>
+  <div class="card"><h3>🔒 Blocco dell'app</h3>
+    <p class="nota">${BLOCCO ? 'Attivo su questo dispositivo' + (BLOCCO.cred ? ' con impronta (o PIN).' : ' con PIN.') + ' Si blocca all\'apertura e dopo 1 minuto che non la usi.' : 'Fai aprire l\'app solo con la tua impronta (o un PIN). Vale solo per questo dispositivo: attivalo anche sull\'altro.'}</p>
+    <div class="azioni">${BLOCCO ? '<button id="iBloccoOra">Blocca adesso</button><button class="rosso" id="iBloccoTogli">Togli il blocco</button>' : '<button class="pieno" id="iBloccoAttiva">Attiva il blocco</button>'}</div>
+  </div>
   <div class="card"><h3>🚫 Documenti da non importare</h3>
     <p class="nota">Se il testo di un PDF contiene una di queste parole, l'app lo salta (es. i pagamenti fatti dove lavori). Vale anche sull'altro dispositivo.</p>
     ${IGNORA.parole.length ? IGNORA.parole.map((p,i)=>`<div class="riga" style="margin:6px 0"><span class="grande">${esc(p)}</span><button class="piccolo rosso" data-ign="${i}">Togli</button></div>`).join('') : '<p class="nota">Nessuna.</p>'}
@@ -1019,6 +1123,7 @@ function collegaEventi(){
   on('#fTipo','onchange',e=>{ filtri.tipo = e.target.value; disegna(); });
   on('#rAnno','onchange',e=>{ filtri.annoRiep = e.target.value; disegna(); });
   on('#iCartella','onclick',scegliCartella);
+  on('#iBloccoAttiva','onclick',attivaBlocco); on('#iBloccoTogli','onclick',togliBlocco); on('#iBloccoOra','onclick',blocca);
   on('#iSyncSalva','onclick',collegaSync);
   on('#iSyncOra','onclick',()=>sincronizza(true));
   on('#iSyncStacca','onclick',async()=>{ if(!confirm('Scollegare la sincronizzazione? I documenti restano nell\'app.')) return; SYNC={}; await kvSet('sync',SYNC); aggiornaIndicatore(); disegna(); });
@@ -1031,6 +1136,47 @@ function collegaEventi(){
   document.querySelectorAll('[data-togli]').forEach(b => b.onclick = async () => { FORN_EXTRA.splice(+b.dataset.togli,1); await kvSet('fornitori',FORN_EXTRA); disegna(); });
 }
 
+// ---------- Blocco con impronta o PIN (vale solo su questo dispositivo) ----------
+let BLOCCO = null, ultimoNascosto = 0;
+const b64u = buf => btoa(String.fromCharCode(...new Uint8Array(buf))).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'');
+const daB64u = s => Uint8Array.from(atob(s.replace(/-/g,'+').replace(/_/g,'/')), c => c.charCodeAt(0));
+async function hashPin(pin){ return b64u(await crypto.subtle.digest('SHA-256', new TextEncoder().encode('bollette:' + pin))); }
+async function provaImpronta(){
+  try {
+    await navigator.credentials.get({publicKey: {challenge: crypto.getRandomValues(new Uint8Array(32)), allowCredentials: [{type:'public-key', id: daB64u(BLOCCO.cred)}], userVerification:'required', timeout:60000}});
+    sblocca();
+  } catch(e){ $('#bloccoMsg').textContent = 'Impronta non riconosciuta. Riprova o usa il PIN.'; }
+}
+function blocca(){
+  if (!BLOCCO) return;
+  $('#blocco').hidden = false; $('#bloccoPin').value = ''; $('#bloccoMsg').textContent = 'App bloccata';
+  $('#bloccoImpronta').style.display = BLOCCO.cred ? '' : 'none';
+  if (BLOCCO.cred) provaImpronta(); else setTimeout(()=>$('#bloccoPin').focus(), 100);
+}
+function sblocca(){ $('#blocco').hidden = true; }
+async function controllaPin(){
+  if (BLOCCO.pin && await hashPin($('#bloccoPin').value) === BLOCCO.pin) sblocca();
+  else { $('#bloccoMsg').textContent = 'PIN sbagliato'; $('#bloccoPin').value = ''; }
+}
+async function attivaBlocco(){
+  const pin = prompt('Scegli un PIN di almeno 4 cifre (serve se l\'impronta non va):');
+  if (!pin) return; if (!/^\d{4,}$/.test(pin)) return toast('Il PIN deve avere almeno 4 cifre');
+  if (prompt('Riscrivi il PIN per conferma:') !== pin) return toast('I due PIN non sono uguali');
+  const nuovo = {pin: await hashPin(pin), cred: null};
+  try {
+    if (window.PublicKeyCredential && await PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable()){
+      const c = await navigator.credentials.create({publicKey: {challenge: crypto.getRandomValues(new Uint8Array(32)), rp: {name:'Bollette e Pagamenti', id: location.hostname},
+        user: {id: crypto.getRandomValues(new Uint8Array(16)), name: 'bollette', displayName: 'Bollette e Pagamenti'},
+        pubKeyCredParams: [{type:'public-key', alg:-7}, {type:'public-key', alg:-257}],
+        authenticatorSelection: {authenticatorAttachment:'platform', userVerification:'required', residentKey:'discouraged'}, timeout:60000}});
+      nuovo.cred = b64u(c.rawId);
+    }
+  } catch(e){ console.warn(e); }
+  BLOCCO = nuovo; await kvSet('blocco', BLOCCO); disegna();
+  toast(BLOCCO.cred ? 'Blocco attivo: impronta (o PIN) ✓' : 'Blocco attivo con il PIN ✓ (impronta non disponibile qui)', 5000);
+}
+async function togliBlocco(){ if (!confirm('Togliere il blocco su questo dispositivo?')) return; BLOCCO = null; await kvSet('blocco', null); disegna(); toast('Blocco tolto'); }
+
 // ---------- Avvio ----------
 (async () => {
   DB = await apriDB();
@@ -1039,6 +1185,11 @@ function collegaEventi(){
   IGNORA = (await kvGet('ignora')) || {parole:[], agg:0};
   SYNC = (await kvGet('sync')) || {};
   CANCELLATI = (await kvGet('cancellati')) || [];
+  BLOCCO = (await kvGet('blocco')) || null;
+  $('#bloccoImpronta').onclick = provaImpronta; $('#bloccoOk').onclick = controllaPin;
+  $('#bloccoPin').onkeydown = e => { if (e.key === 'Enter') controllaPin(); };
+  blocca();
+  document.addEventListener('visibilitychange', () => { if (document.hidden) ultimoNascosto = Date.now(); else if (BLOCCO && Date.now() - ultimoNascosto > 60000) blocca(); });
   if (navigator.storage?.persist) navigator.storage.persist().catch(()=>{});
   document.querySelectorAll('nav button').forEach(b => b.onclick = () => { vista = b.dataset.v; disegna(); });
   $('#btnImporta').onclick = () => $('#fileInput').click();
@@ -1052,6 +1203,14 @@ function collegaEventi(){
   await pulisciIgnorati();
   await disegna();
   aggiornaIndicatore(); sincronizza(false);
+  setTimeout(async () => {   // rate e abbonamenti dei documenti letti prima (una volta sola)
+    if (await kvGet('pianiFatti')) return;
+    for (const d of DOCS.filter(x => x.blob && x.letto && (['Cofidis','Klarna'].includes(x.fornitore) || x.categoria === 'Abbonamenti'))){
+      try { const tx = await testoDaPdf(await d.blob.arrayBuffer()); const pz = datiPiano(tx); const om = /ogni (\d+) mes/i.exec(tx);
+        if (pz || om){ if (pz) d.piano = pz; if (om) d.ogniMesi = +om[1]; await putDoc(d); } } catch(e){}
+    }
+    await kvSet('pianiFatti', true); if (vista === 'riepilogo') disegna();
+  }, 8000);
   setTimeout(async () => {   // recupero i campi nuovi dei documenti letti prima (una volta sola)
     for (const d of DOCS.filter(x => x.oggetto === undefined && x.blob)){
       try { const tx = d.letto ? await testoDaPdf(await d.blob.arrayBuffer()) : '';
