@@ -24,6 +24,10 @@ button:disabled{opacity:.5}
 #installa{background:#fff;color:var(--verde);display:none}
 .wrap{max-width:820px;margin:0 auto;padding:12px}
 #drop{border:2px dashed #b9b3a5;border-radius:14px;padding:18px;text-align:center;background:var(--carta);margin-bottom:12px}
+#fab{position:fixed;right:18px;bottom:18px;width:60px;height:60px;border-radius:50%;background:var(--verde);color:#fff;font-size:32px;line-height:1;border:none;box-shadow:0 3px 10px rgba(0,0,0,.25);z-index:50;padding:0}
+#fabMenu{position:fixed;right:18px;bottom:88px;display:flex;flex-direction:column;gap:8px;z-index:50}#fabMenu[hidden]{display:none}#fabMenu button{box-shadow:0 3px 10px rgba(0,0,0,.2)}
+body.trascina::after{content:'Rilascia qui i PDF';position:fixed;inset:10px;border:3px dashed var(--verde);border-radius:16px;background:rgba(227,241,236,.85);display:flex;align-items:center;justify-content:center;font-size:22px;font-weight:700;color:var(--verde);z-index:60;pointer-events:none}
+.wrap{padding-bottom:90px}
 #drop.sopra{border-color:var(--verde);background:var(--verde2)}
 #drop p{margin:8px 0 0;color:var(--grigio);font-size:14px}
 #banner .avviso{border-radius:12px;padding:12px 14px;margin-bottom:10px;font-weight:600}
@@ -79,7 +83,7 @@ h3{margin:4px 0 8px}
 <header><h1>📄 Bollette e Pagamenti</h1><span id="statoSync" title="Sincronizzazione" style="font-size:13px;opacity:.9"></span><button id="installa" class="piccolo">Installa app</button></header>
 <div class="wrap">
   <div id="banner"></div>
-  <div id="drop">
+  <div id="drop" hidden>
     <button class="pieno" id="btnImporta">＋ Aggiungi PDF</button>
     <button class="pieno" id="btnFoto">📷 Foto di un foglio</button>
     <input type="file" id="fileInput" accept="application/pdf,.pdf,image/*" multiple hidden>
@@ -98,6 +102,8 @@ h3{margin:4px 0 8px}
 <div id="blocco" hidden><div><div style="font-size:48px">🔒</div><h2>Bollette e Pagamenti</h2><p id="bloccoMsg">App bloccata</p>
   <button class="pieno" id="bloccoImpronta">Sblocca con impronta</button>
   <div id="bloccoPinBox"><input id="bloccoPin" type="password" inputmode="numeric" placeholder="PIN" autocomplete="off"><button class="pieno" id="bloccoOk">Sblocca</button></div></div></div>
+<div id="fabMenu" hidden><button class="pieno" id="fabPdf">📄 Aggiungi PDF</button><button class="pieno" id="fabFoto">📷 Foto di un foglio</button></div>
+<button id="fab" aria-label="Aggiungi">＋</button>
 <dialog id="dlg"><div class="dtesta"><span id="dlgTitolo"></span><span id="dlgConta"></span></div><div class="dcorpo" id="dlgCorpo"></div></dialog>
 <div id="toast"></div>
 
@@ -570,6 +576,8 @@ async function importa(files, opz={}){
       }
     }
     d.nomeFile = nomeFile(d);
+    // ti chiedo di controllare solo se manca qualcosa, se è una foto o se la bolletta è più alta del solito
+    d.daControllare = !!(opz.foto || !d.letto || !d.fornitore || d.importo == null || !d.dataDoc || ((d.tipo==='bolletta' || d.tipo==='promemoria') && !d.scadenza) || anomalia(d));
     await salvaDoc(d); DOCS.push(d); nuovi.push(d);
   }
   if (nuovi.length || aggiornati) await abbinaTutto();
@@ -874,14 +882,25 @@ function scheda(d){
     </div></div>`;
 }
 
+function riassuntoCasa(){
+  const mese = oggi().slice(0,7);
+  const aperte = DOCS.filter(d => d.stato !== 'pagata' && d.scadenza && (d.tipo==='bolletta' && d.stato==='da pagare' || d.tipo==='promemoria'));
+  const questoMese = aperte.filter(d => d.scadenza.slice(0,7) <= mese && !(d.tipo==='promemoria' && giorniA(d.scadenza) < -3));
+  const prossime = aperte.filter(d => giorniA(d.scadenza) >= 0).sort((a,b)=>a.scadenza.localeCompare(b.scadenza)).slice(0,3);
+  const tot = questoMese.reduce((s,d)=>s+(d.importo||0),0);
+  const nomeM = new Date().toLocaleDateString('it-IT',{month:'long'});
+  return `<div class="card"><div class="riga" style="justify-content:space-between"><span class="grande"><b>Da pagare a ${nomeM}</b><div class="sotto">${questoMese.length ? questoMese.length + (questoMese.length === 1 ? ' pagamento' : ' pagamenti') : 'Niente in scadenza'}</div></span><span class="importo">${euro(tot)}</span></div>
+    ${prossime.length ? '<div class="sotto" style="margin-top:8px">Prossime scadenze:</div>' + prossime.map(d => { const g = giorniA(d.scadenza); return `<div class="rigaDoc" data-doc="${d.id}"><div class="rd1"><span>${d.tipo==='promemoria' ? '🔔' : '📄'} ${esc(d.fornitore || 'Sconosciuto')} · ${g === 0 ? 'oggi' : g === 1 ? 'domani' : 'tra ' + g + ' gg'} (${dataIt(d.scadenza)})</span><b>${euro(d.importo)}</b></div></div>`; }).join('') : ''}
+  </div>`;
+}
 function vistaDaPagare(){
   const aperte = bolletteAperte().sort((a,b)=>(a.scadenza||'9999').localeCompare(b.scadenza||'9999'));
   const daCtrl = DOCS.filter(d=>d.daControllare);
-  let h = '';
+  let h = riassuntoCasa();
   if (daCtrl.length) h += `<div class="card riga"><div class="grande"><b>${daCtrl.length} documenti da controllare</b><div class="sotto">Verifica fornitore, importo e scadenza</div></div><button class="pieno" id="vaiCtrl">Controlla</button></div>`;
   const prom = DOCS.filter(d => d.tipo==='promemoria' && d.stato!=='pagata' && d.scadenza && giorniA(d.scadenza) >= -3).sort((a,b)=>a.scadenza.localeCompare(b.scadenza));
   if (prom.length) h += '<div class="mese">🔔 Promemoria in arrivo</div>' + prom.map(scheda).join('') + '<div class="mese">Bollette da pagare</div>';
-  if (!aperte.length) return h + '<div class="vuoto">🎉 Nessuna bolletta da pagare.<br><br>Aggiungi i PDF con il pulsante in alto.</div>';
+  if (!aperte.length) return h + '<div class="vuoto">🎉 Nessuna bolletta da pagare.<br><br>Aggiungi i PDF con il pulsante ＋ in basso a destra.</div>';
   const tot = aperte.reduce((s,d)=>s+(d.importo||0),0);
   h += `<div class="totale"><span>Totale da pagare (${aperte.length})</span><span>${euro(tot)}</span></div>`;
   return h + aperte.map(scheda).join('');
@@ -1071,7 +1090,8 @@ function vistaRiepilogoSpese(){
     ${entr.length ? `<div class="totale" style="background:#2563a8"><span>Entrate ${anno}</span><span>${euro(entr.reduce((s,d)=>s+(d.importo||0),0))}</span></div>` : ''}
     <div class="card"><h3>Per mese</h3>${barre(mesi)}</div>
     <div class="card"><h3>Per categoria</h3>${barre(ord(somma(d=>d.categoria)))}</div>
-    <div class="card"><h3>Per fornitore</h3>${barre(ord(somma(d=>d.fornitore||'Sconosciuto')))}</div>`;
+    <div class="card"><h3>Per fornitore</h3>${barre(ord(somma(d=>d.fornitore||'Sconosciuto')))}</div>
+    ${entr.length ? `<div class="card"><h3>⬇️ Entrate ${anno}: da dove arrivano</h3>${barre(ord(entr.reduce((m,d)=>{ const k = d.fornitore === 'Wise' && /da ([a-zà-ù]+ [a-zà-ù]+)/i.test(d.oggetto||'') ? 'Bonifici da ' + /da ([a-zà-ù]+ [a-zà-ù]+)/i.exec(d.oggetto)[1] : (d.fornitore || 'Altro'); m[k]=(m[k]||0)+(d.importo||0); return m; },{})))}</div>` : ''}`;
 }
 
 async function vistaImpostazioni(){
@@ -1216,8 +1236,11 @@ async function togliBlocco(){ if (!confirm('Togliere il blocco su questo disposi
   $('#btnFoto').onclick = () => $('#fotoInput').click();
   $('#fotoInput').onchange = e => { importa(e.target.files, {foto:true}); e.target.value = ''; };
   const drop = $('#drop');
-  ['dragenter','dragover'].forEach(t => document.addEventListener(t, e => { e.preventDefault(); drop.classList.add('sopra'); }));
-  ['dragleave','drop'].forEach(t => document.addEventListener(t, e => { e.preventDefault(); if (t==='drop' || !e.relatedTarget) drop.classList.remove('sopra'); }));
+  ['dragenter','dragover'].forEach(t => document.addEventListener(t, e => { e.preventDefault(); document.body.classList.add('trascina'); }));
+  ['dragleave','drop'].forEach(t => document.addEventListener(t, e => { e.preventDefault(); if (t==='drop' || !e.relatedTarget) document.body.classList.remove('trascina'); }));
+  $('#fab').onclick = () => { $('#fabMenu').hidden = !$('#fabMenu').hidden; };
+  $('#fabPdf').onclick = () => { $('#fabMenu').hidden = true; $('#fileInput').click(); };
+  $('#fabFoto').onclick = () => { $('#fabMenu').hidden = true; $('#fotoInput').click(); };
   document.addEventListener('drop', e => importa(e.dataTransfer.files));
   await pulisciIgnorati();
   await disegna();
