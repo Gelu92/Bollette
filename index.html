@@ -318,9 +318,12 @@ function dettagliExtra(testoOriginale, nome, tipo, fornitore){
   const mh = /\bda: .{3,120}? data: (\d{1,2})\/(\d{1,2})\/(\d{4})/.exec(t.slice(0, 600));
   if (!r.dataEmail && mh) r.dataEmail = `${mh[3]}-${mh[2].padStart(2,'0')}-${mh[1].padStart(2,'0')}`;
   // Oggetto dell'email: nei PDF fatti dalle email è la prima riga, prima di "Da:"
-  const mo = /^(.{3,160}?) Da: .{3,120}? Data: \d/.exec(T.slice(0, 600));
-  if (mo) r.oggetto = mo[1].trim();
-  else if (nome){ const p = nome.replace(/\.pdf$/i,'').split(' - '); r.oggetto = (mn && p.length >= 3 ? p.slice(2).join(' - ') : p.join(' - ')).trim(); }
+  let dalNome = '';
+  if (nome){ const p = nome.replace(/\.pdf$/i,'').split(' - '); dalNome = (mn && p.length >= 3 ? p.slice(2).join(' - ') : p.join(' - ')).trim(); }
+  const mo = /^(.{3,200}?) Da: .{3,120}? Data: \d/.exec(T.slice(0, 700));
+  const inizioNome = dalNome.slice(0, 20).toLowerCase();
+  if (mo && inizioNome && mo[1].toLowerCase().includes(inizioNome)) r.oggetto = mo[1].slice(mo[1].toLowerCase().indexOf(inizioNome)).trim();
+  else r.oggetto = dalNome;
   // Pagato con
   if (tipo !== 'entrata'){
     const zona = tipo === 'bolletta' ? '' : t.slice(0, 3000);
@@ -330,6 +333,7 @@ function dettagliExtra(testoOriginale, nome, tipo, fornitore){
     for (const [re, n] of [[/postepay/, 'Postepay'], [/paypal/, 'PayPal'], [/klarna/, 'Klarna'], [/scalapay/, 'Scalapay'], [/satispay/, 'Satispay'], [/apple pay/, 'Apple Pay'], [/google pay/, 'Google Pay'], [/bancomat pay/, 'Bancomat Pay'], [/\bpago ?pa\b/, 'pagoPA'], [/\bmooney\b/, 'Mooney']])
       if (re.test(zona) && !con.includes(n)) con.push(n);
     if (!mc){ const mk = /(?:carta|card)[^0-9*]{0,25}[*x•·]{2,}\s?(\d{4})|[*x•·]{4}\s?(\d{4})/.exec(zona); if (mk) con.unshift('Carta ****' + (mk[1]||mk[2])); }
+    if (!con.length){ const mcc = /carta (di credito|di debito|prepagata)/.exec(zona); if (mcc) con.push('Carta ' + mcc[1]); }
     if (!con.length && /bonifico/.test(zona)) con.push('Bonifico');
     if (tipo === 'bolletta' && /(addebito diretto|domiciliazione bancaria|addebito sul (?:conto|c\/c)|addebito automatico|\bsdd\b)/.test(t) && !/attiva l'addebito|paga con addebito diretto|con la domiciliazione su/.test(t)) con.push('Addebito sul conto');
     else if (!con.length && /(addebito diretto|addebito sepa|\bsdd\b)/.test(zona)) con.push('Addebito sul conto');
