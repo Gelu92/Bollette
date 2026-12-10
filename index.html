@@ -390,9 +390,19 @@ function datiPiano(testo){
   }
   return null;
 }
+// Abbonamento o acquisto singolo? (ricevute Google Play, Apple, ecc.)
+function datiAbbonamento(testo){
+  const t = (testo||'').replace(/\s+/g,' '), r = {};
+  r.abbonamento = /abbonamento con rinnovo automatico|il tuo abbonamento|hai acquistato un abbonamento|abbonamento si rinnover|€ ?\/ ?(?:mese|anno)/i.test(t);
+  const p = /articolo prezzo (.+?)(?: \(di [^)]+\))? [\d.,]+ ?€/i.exec(t);
+  if (p) r.prodotto = p[1].trim().slice(0, 60);
+  if (/€ ?\/ ?mese/i.test(t)) r.ogniMesi = 1; else if (/€ ?\/ ?anno|di 1 anno|annuale/i.test(t)) r.ogniMesi = 12;
+  return r;
+}
 function completaInfo(info, testo, nome){
   const pz = datiPiano(testo); if (pz) info.piano = pz;
   const om = /ogni (\d+) mes/i.exec(testo||''); if (om) info.ogniMesi = +om[1];
+  Object.assign(info, datiAbbonamento(testo));
   Object.assign(info, dettagliExtra(testo, nome, info.tipo, info.fornitore));
   // il fornitore scritto nell'oggetto dell'email vince (es. "COFIDIS - Rendiconto" anche se nel testo c'è Amazon)
   const ogg = (info.oggetto || '').toLowerCase();
@@ -977,36 +987,45 @@ function barre(coppie){
 }
 function giorniTra(a, b){ return Math.round((new Date(b+'T12:00') - new Date(a+'T12:00')) / 86400000); }
 function sezioneAbbonamenti(){
-  const docs = DOCS.filter(d => d.categoria === 'Abbonamenti' && (d.tipo === 'pagamento' || d.tipo === 'promemoria') && d.fornitore);
+  // le ricevute che dicono "acquisto" (non abbonamento) non contano; raggruppo per prodotto (es. Google Play)
+  const docs = DOCS.filter(d => d.categoria === 'Abbonamenti' && (d.tipo === 'pagamento' || d.tipo === 'promemoria') && d.fornitore && !(d.prodotto && d.abbonamento === false));
   if (!docs.length) return '';
-  const perF = {}; for (const d of docs) (perF[d.fornitore] = perF[d.fornitore] || []).push(d);
-  const righe = [];
+  const perF = {}; for (const d of docs){ const k = d.prodotto ? d.prodotto + ' · ' + d.fornitore : d.fornitore; (perF[k] = perF[k] || []).push(d); }
+  const righe = [], banda = gg => gg <= 40 ? 1 : gg <= 110 ? 3 : gg <= 200 ? 6 : 12;
+  const testoF = m => m === 1 ? 'al mese' : m === 3 ? 'ogni 3 mesi' : m === 6 ? 'ogni 6 mesi' : 'all\'anno';
+  const piu = (data, mesi) => { const d = new Date(data+'T12:00'); d.setMonth(d.getMonth() + mesi); return d.toISOString().slice(0,10); };
   for (const f in perF){
-    const pag = perF[f].filter(d => d.tipo === 'pagamento' && d.dataDoc && d.importo != null).sort((a,b)=>a.dataDoc.localeCompare(b.dataDoc));
+    const pag = perF[f].filter(d => d.tipo === 'pagamento' && d.dataDoc && d.importo > 0).sort((a,b)=>a.dataDoc.localeCompare(b.dataDoc));
     const prom = perF[f].filter(d => d.tipo === 'promemoria' && d.scadenza).sort((a,b)=>b.scadenza.localeCompare(a.scadenza))[0];
-    const ultimo = pag[pag.length-1] || prom;
-    if (!ultimo) continue;
-    const importo = (prom && prom.scadenza >= oggi() && prom.importo != null) ? prom.importo : ultimo.importo;
-    let gg = null;
     const om = perF[f].map(d => d.ogniMesi).find(Boolean);
-    if (om) gg = om * 30.4;
-    else if (pag.length >= 2){ const diff = pag.slice(1).map((d,i)=>giorniTra(pag[i].dataDoc, d.dataDoc)).filter(x=>x > 5).sort((a,b)=>a-b); if (diff.length) gg = diff[Math.floor(diff.length/2)]; }
-    const freq = !gg ? null : gg <= 40 ? 'al mese' : gg <= 110 ? 'ogni 3 mesi' : gg <= 200 ? 'ogni 6 mesi' : 'all\'anno';
-    const mesi = !gg ? null : gg <= 40 ? 1 : gg <= 110 ? 3 : gg <= 200 ? 6 : 12;
-    const dataUlt = pag.length ? pag[pag.length-1].dataDoc : null;
-    let prossimo = prom && prom.scadenza >= oggi() ? prom.scadenza : null;
-    if (!prossimo && dataUlt && gg){ const d = new Date(dataUlt+'T12:00'); d.setMonth(d.getMonth() + mesi); prossimo = d.toISOString().slice(0,10); }
-    const attivo = !dataUlt ? !!(prom && prom.scadenza >= oggi()) : giorniTra(dataUlt, oggi()) <= (gg ? gg * 1.6 : 400);
-    righe.push({f, importo, freq, mesi, prossimo, attivo, n: pag.length, cat: ultimo.categoria});
+    // un abbonamento = lo stesso importo che si ripete (gli acquisti singoli non contano)
+    const perImp = {}; for (const p of pag) (perImp[p.importo.toFixed(2)] = perImp[p.importo.toFixed(2)] || []).push(p);
+    let trovati = 0;
+    for (const imp in perImp){
+      const ps = perImp[imp]; if (ps.length < 2) continue;
+      const diff = ps.slice(1).map((d,k)=>giorniTra(ps[k].dataDoc, d.dataDoc)).filter(x=>x > 5).sort((a,b)=>a-b);
+      if (!diff.length) continue;
+      const gg = diff[Math.floor(diff.length/2)], mesi = om || banda(gg), ult = ps[ps.length-1].dataDoc;
+      righe.push({f: f + (Object.keys(perImp).filter(k=>perImp[k].length>1).length > 1 ? ' (' + euro(+imp) + ')' : ''), importo: +imp, mesi, freq: testoF(mesi),
+        prossimo: piu(ult, mesi), attivo: giorniTra(ult, oggi()) <= mesi * 30.4 * 1.6, n: ps.length});
+      trovati++;
+    }
+    if (!trovati && (prom || om || perF[f].some(d => d.abbonamento))){
+      const mesi = om || 12, base = prom ? prom.scadenza : pag.length ? pag[pag.length-1].dataDoc : null;
+      if (!base) continue;
+      let prossimo = piu(base, prom ? 0 : mesi), saltati = 0; while (prossimo < oggi()){ prossimo = piu(prossimo, mesi); saltati++; }
+      righe.push({f, importo: prom && prom.importo != null ? prom.importo : (pag[pag.length-1]||{}).importo, mesi, freq: testoF(mesi), prossimo, attivo: saltati <= 1, n: pag.length});
+    }
   }
   if (!righe.length) return '';
-  righe.sort((a,b) => (b.attivo - a.attivo) || (a.prossimo||'9').localeCompare(b.prossimo||'9'));
-  const attivi = righe.filter(r => r.attivo && r.mesi && r.importo != null);
+  righe.sort((a,b) => (b.attivo - a.attivo) || a.prossimo.localeCompare(b.prossimo));
+  const attivi = righe.filter(r => r.attivo && r.importo != null);
   const alMese = attivi.reduce((s,r)=>s + r.importo / r.mesi, 0);
   return `<div class="card"><h3>📺 I tuoi abbonamenti</h3>
     ${attivi.length ? `<div class="riga" style="justify-content:space-between;margin-bottom:6px"><span>Costo totale</span><b>${euro(alMese)} al mese · ${euro(alMese*12)} all'anno</b></div>` : ''}
-    ${righe.map(r => `<div class="rigaDoc" style="cursor:default${r.attivo ? '' : ';opacity:.55'}"><div class="rd1"><span><b>${esc(r.f)}</b>${r.attivo ? '' : ' · forse disdetto'}</span><b>${euro(r.importo)}${r.freq ? ' ' + r.freq : ''}</b></div>
-      <div class="rd2">${r.prossimo && r.attivo ? '🔄 Prossimo rinnovo: ' + dataIt(r.prossimo) + ' · ' : ''}${r.n} pagament${r.n === 1 ? 'o' : 'i'} trovat${r.n === 1 ? 'o' : 'i'}${r.freq ? '' : ' · frequenza ancora sconosciuta'}</div></div>`).join('')}
+    ${righe.map(r => `<div class="rigaDoc" style="cursor:default${r.attivo ? '' : ';opacity:.55'}"><div class="rd1"><span><b>${esc(r.f)}</b>${r.attivo ? '' : ' · forse disdetto'}</span><b>${euro(r.importo)} ${r.freq}</b></div>
+      <div class="rd2">${r.attivo ? '🔄 Prossimo rinnovo: ' + dataIt(r.prossimo) + ' · ' : ''}${r.n} pagament${r.n === 1 ? 'o' : 'i'} trovat${r.n === 1 ? 'o' : 'i'}</div></div>`).join('')}
+    <p class="nota">Conto solo i pagamenti che si ripetono uguali: gli acquisti singoli (app, giochi) non sono abbonamenti.</p>
   </div>`;
 }
 function sezioneRate(){
@@ -1204,12 +1223,12 @@ async function togliBlocco(){ if (!confirm('Togliere il blocco su questo disposi
   await disegna();
   aggiornaIndicatore(); sincronizza(false);
   setTimeout(async () => {   // rate e abbonamenti dei documenti letti prima (una volta sola)
-    if (await kvGet('pianiFatti')) return;
+    if (await kvGet('pianiFatti2')) return;
     for (const d of DOCS.filter(x => x.blob && x.letto && (['Cofidis','Klarna'].includes(x.fornitore) || x.categoria === 'Abbonamenti'))){
       try { const tx = await testoDaPdf(await d.blob.arrayBuffer()); const pz = datiPiano(tx); const om = /ogni (\d+) mes/i.exec(tx);
-        if (pz || om){ if (pz) d.piano = pz; if (om) d.ogniMesi = +om[1]; await putDoc(d); } } catch(e){}
+        if (pz) d.piano = pz; if (om) d.ogniMesi = +om[1]; Object.assign(d, datiAbbonamento(tx)); await salvaDoc(d); } catch(e){}
     }
-    await kvSet('pianiFatti', true); if (vista === 'riepilogo') disegna();
+    await kvSet('pianiFatti2', true); if (vista === 'riepilogo') disegna();
   }, 8000);
   setTimeout(async () => {   // recupero i campi nuovi dei documenti letti prima (una volta sola)
     for (const d of DOCS.filter(x => x.oggetto === undefined && x.blob)){
