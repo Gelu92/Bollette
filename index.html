@@ -306,6 +306,57 @@ function analizzaTesto(testoOriginale, fornitoriExtra){
   if (r.tipo === 'bolletta') r.addebitoAuto = /(addebito diretto|domiciliazione bancaria|domiciliazione|addebito sul (?:conto|c\/c)|addebito automatico|\bsdd\b|\brid\b)/.test(t);
   return r;
 }
+// ---------- Campi in più: pagato a, pagato con, oggetto email, data email ----------
+function maiuscole(s){ return s.trim().replace(/\s+/g,' ').toLowerCase().replace(/(^|[\s\-'(./&])([a-zà-ù])/g, (m,a,b) => a + b.toUpperCase()).replace(/\b(Srl|Spa|S\.r\.l\.|S\.p\.a\.|Snc|Sas)\b/gi, x => x.toUpperCase()); }
+function dettagliExtra(testoOriginale, nome, tipo, fornitore){
+  const T = (testoOriginale||'').replace(/ /g,' ').replace(/\s+/g,' ').trim();
+  const t = T.toLowerCase();
+  const r = {pagatoA:'', pagatoCon:'', oggetto:'', dataEmail:null};
+  // Data di arrivo dell'email: dal nome del file (AAAA-MM-GG - …) o dall'intestazione "Data: gg/mm/aaaa"
+  const mn = /^(\d{4})-(\d{2})-(\d{2}) - /.exec(nome||'');
+  if (mn) r.dataEmail = `${mn[1]}-${mn[2]}-${mn[3]}`;
+  const mh = /\bda: .{3,120}? data: (\d{1,2})\/(\d{1,2})\/(\d{4})/.exec(t.slice(0, 600));
+  if (!r.dataEmail && mh) r.dataEmail = `${mh[3]}-${mh[2].padStart(2,'0')}-${mh[1].padStart(2,'0')}`;
+  // Oggetto dell'email: nei PDF fatti dalle email è la prima riga, prima di "Da:"
+  const mo = /^(.{3,160}?) Da: .{3,120}? Data: \d/.exec(T.slice(0, 600));
+  if (mo) r.oggetto = mo[1].trim();
+  else if (nome){ const p = nome.replace(/\.pdf$/i,'').split(' - '); r.oggetto = (mn && p.length >= 3 ? p.slice(2).join(' - ') : p.join(' - ')).trim(); }
+  // Pagato con
+  if (tipo !== 'entrata'){
+    const zona = tipo === 'bolletta' ? '' : t.slice(0, 3000);
+    const con = [];
+    const mc = /(mastercard|visa|maestro|american express|amex|v pay)[^0-9*]{0,20}[*x•·]{2,}\s?(\d{4})/.exec(zona);
+    if (mc) con.push(maiuscole(mc[1]) + ' ****' + mc[2]);
+    for (const [re, n] of [[/postepay/, 'Postepay'], [/paypal/, 'PayPal'], [/klarna/, 'Klarna'], [/scalapay/, 'Scalapay'], [/satispay/, 'Satispay'], [/apple pay/, 'Apple Pay'], [/google pay/, 'Google Pay'], [/bancomat pay/, 'Bancomat Pay'], [/\bpago ?pa\b/, 'pagoPA'], [/\bmooney\b/, 'Mooney']])
+      if (re.test(zona) && !con.includes(n)) con.push(n);
+    if (!mc){ const mk = /(?:carta|card)[^0-9*]{0,25}[*x•·]{2,}\s?(\d{4})|[*x•·]{4}\s?(\d{4})/.exec(zona); if (mk) con.unshift('Carta ****' + (mk[1]||mk[2])); }
+    if (!con.length && /bonifico/.test(zona)) con.push('Bonifico');
+    if (tipo === 'bolletta' && /(addebito diretto|domiciliazione bancaria|addebito sul (?:conto|c\/c)|addebito automatico|\bsdd\b)/.test(t) && !/attiva l'addebito|paga con addebito diretto|con la domiciliazione su/.test(t)) con.push('Addebito sul conto');
+    else if (!con.length && /(addebito diretto|addebito sepa|\bsdd\b)/.test(zona)) con.push('Addebito sul conto');
+    r.pagatoCon = con.slice(0, 2).join(' · ');
+  }
+  // Pagato a (negozio / beneficiario)
+  if (tipo === 'pagamento' || tipo === 'promemoria'){
+    const fine = '(?= -| il[: ]| in data| è stato| e\' stato| data| importo| iban| causale| \\d|[,;]| da:|$)';
+    for (const re of [
+      new RegExp('presso:?\\s+([a-z0-9][a-z0-9 .&\'\\-]{2,45}?)' + fine),
+      new RegExp('esercente:?\\s+([a-z0-9][a-z0-9 .&\'\\-]{2,45}?)' + fine),
+      new RegExp('beneficiario:?\\s+([a-z][a-z0-9 .&\'\\-]{2,45}?)' + fine),
+      new RegExp('a favore di:?\\s+([a-z][a-z0-9 .&\'\\-]{2,45}?)' + fine),
+      /(?:pagamento programmato|pagamento ricevuto|ultimo pagamento|ordine|acquisto|rate) per ([a-z0-9][a-z0-9 .&'\-]{2,30}?)(?= da:| riepilogo|[.,!]| il | sta )/,
+      /venduto da:?\s+([a-z0-9][a-z0-9 .&'\-]{2,40}?)(?=[,.]| e | spedito| quantit|$)/ ]){
+      const m = re.exec(t);
+      if (m && !/^(il|la|lo|i|gli|le|un|una|te|voi|noi|me|questo|questa)$/.test(m[1].trim()) && !/^(di|del|della|da)\b|capitale|sociale/.test(m[1].trim())) { r.pagatoA = maiuscole(m[1]); break; }
+    }
+  }
+  return r;
+}
+function completaInfo(info, testo, nome){
+  Object.assign(info, dettagliExtra(testo, nome, info.tipo, info.fornitore));
+  // la data del documento non deve essere la scadenza: in quel caso uso la data dell'email
+  if (info.dataEmail && (!info.dataDoc || (info.scadenza && info.dataDoc === info.scadenza && info.dataEmail < info.scadenza))) info.dataDoc = info.dataEmail;
+  return info;
+}
 /*PARSER-END*/
 
 // ---------- Archivio locale (IndexedDB) ----------
@@ -393,8 +444,8 @@ async function importa(files, opz={}){
     const hash = await impronta(buf);
     if (DOCS.some(d => d.hash === hash) || nuovi.some(d => d.hash === hash)){ doppi++; continue; }
     let info = {}, letto = true;
-    try { info = analizzaTesto(await testoDaPdf(buf), FORN_EXTRA); }
-    catch(e){ letto = false; console.warn(e); info = analizzaTesto('', FORN_EXTRA); }
+    try { const testo = await testoDaPdf(buf); info = completaInfo(analizzaTesto(testo, FORN_EXTRA), testo, f.name); }
+    catch(e){ letto = false; console.warn(e); info = completaInfo(analizzaTesto('', FORN_EXTRA), '', f.name); }
     const d = {
       id: 'd' + Date.now().toString(36) + Math.random().toString(36).slice(2,7),
       hash, nomeOriginale: f.name, blob: new Blob([buf],{type:'application/pdf'}),
@@ -470,6 +521,13 @@ function apriScheda(d, inCoda){
       <select id="sColl"><option value="">— nessuna —</option>${aperte.map(b=>`<option value="${b.id}" ${b.id===sel?'selected':''}>${esc(b.fornitore||'?')} · ${euro(b.importo)} · scad. ${dataIt(b.scadenza)}</option>`).join('')}</select>
       ${match ? '<p class="nota">✓ Ho trovato una bolletta con lo stesso importo e l\'ho scelta io. Controlla.</p>' : ''}
     </div>
+    <div class="due">
+      <div class="noEntr"><label>Pagato a (negozio)</label><input id="sPagA" value="${esc(d.pagatoA||'')}" placeholder="Es. Unieuro, Pugliese srl"></div>
+      <div class="noEntr"><label>Pagato con</label><input id="sPagCon" value="${esc(d.pagatoCon||'')}" placeholder="Es. Postepay, carta ****1234"></div>
+      <div><label>N. fattura / riferimento</label><input id="sNum" value="${esc(d.numero||'')}"></div>
+      <div><label>Arrivata via email il</label><input id="sDataEm" type="date" value="${d.dataEmail||''}"></div>
+    </div>
+    <label>Oggetto dell'email</label><input id="sOgg" value="${esc(d.oggetto||'')}">
     <label>Note</label><input id="sNote" value="${esc(d.note)}">
     <div class="azioni" style="margin-top:16px">
       <button class="pieno" id="sOk">${inCoda ? 'Conferma ✓' : 'Salva'}</button>
@@ -480,7 +538,7 @@ function apriScheda(d, inCoda){
   $('#sTipo').value = d.tipo; $('#sStato').value = d.stato;
   const aggiornaTipo = () => { const v = $('#sTipo').value;
     document.querySelectorAll('.soloScad').forEach(e=>e.style.display=(v==='bolletta'||v==='promemoria')?'':'none');
-    document.querySelectorAll('.soloBoll').forEach(e=>e.style.display=v==='bolletta'?'':'none'); document.querySelectorAll('.soloPag').forEach(e=>e.style.display=v==='pagamento'?'':'none'); };
+    document.querySelectorAll('.soloBoll').forEach(e=>e.style.display=v==='bolletta'?'':'none'); document.querySelectorAll('.noEntr').forEach(e=>e.style.display=v==='entrata'?'none':''); document.querySelectorAll('.soloPag').forEach(e=>e.style.display=v==='pagamento'?'':'none'); };
   aggiornaTipo(); $('#sTipo').onchange = aggiornaTipo;
   $('#sForn').onchange = () => { const f = [...FORN_EXTRA.map(f=>[f.nome,0,f.categoria]),...FORNITORI_BASE].find(x=>x[0].toLowerCase()===$('#sForn').value.trim().toLowerCase()); if (f) $('#sCat').value = f[2]; };
   $('#sApri').onclick = () => apriPDF(d);
@@ -506,6 +564,8 @@ async function confermaScheda(d, senzaModulo){
     if (d.importo != null && isNaN(d.importo)) d.importo = null;
     d.dataDoc = $('#sData').value || null;
     d.note = $('#sNote').value.trim();
+    d.pagatoA = $('#sPagA').value.trim(); d.pagatoCon = $('#sPagCon').value.trim(); d.numero = $('#sNum').value.trim() || null;
+    d.dataEmail = $('#sDataEm').value || null; d.oggetto = $('#sOgg').value.trim();
     if (d.tipo === 'bolletta'){
       d.scadenza = $('#sScad').value || null;
       d.addebitoAuto = $('#sAuto').checked;
@@ -650,7 +710,8 @@ function scheda(d){
   else chip += '<span class="chip">da pagare</span>';
   if (d.addebitoAuto && d.stato !== 'pagata' && !(d.scadenza && giorniA(d.scadenza) < 0)) chip += '<span class="chip blu">addebito automatico</span>';
   const sotto = (d.account ? `📧 ${esc(d.account.split('@')[0])} · ` : '') + (d.tipo === 'promemoria' ? `${esc(d.categoria)} · scad. ${dataIt(d.scadenza)}` : d.tipo === 'entrata' ? `${esc(d.categoria)} · ricevuto il ${dataIt(d.dataDoc)}` : d.tipo === 'pagamento' ? `${esc(d.categoria)} · pagato il ${dataIt(d.dataDoc)}` : `${esc(d.categoria)} · ${d.scadenza ? 'scad. ' + dataIt(d.scadenza) : 'del ' + dataIt(d.dataDoc)}`)
-    + (d.tipo === 'bolletta' && d.periodoDa ? `<br>📅 Periodo: <b style="color:var(--testo)">${periodoTesto(d)}</b>` : '');
+    + (d.tipo === 'bolletta' && d.periodoDa ? `<br>📅 Periodo: <b style="color:var(--testo)">${periodoTesto(d)}</b>` : '')
+    + (d.pagatoA || d.pagatoCon ? '<br>' + [d.pagatoA ? '🏪 ' + esc(d.pagatoA) : '', d.pagatoCon ? '💳 ' + esc(d.pagatoCon) : ''].filter(Boolean).join(' · ') : '');
   return `<div class="card" data-id="${d.id}">
     <div class="riga"><div class="grande"><div class="forn">${esc(d.fornitore || 'Fornitore sconosciuto')}</div><div class="sotto">${sotto}</div></div><div class="importo">${euro(d.importo)}</div></div>
     <div style="margin-top:6px">${chip}</div>
@@ -679,7 +740,7 @@ function vistaArchivio(){
   const anni = [...new Set(DOCS.map(d=>(d.dataDoc||'').slice(0,4)).filter(Boolean))].sort().reverse();
   let lista = DOCS.filter(d =>
     (!filtri.anno || (d.dataDoc||'').startsWith(filtri.anno)) && (!filtri.cat || d.categoria===filtri.cat) && (!filtri.tipo || d.tipo===filtri.tipo) &&
-    (!filtri.q || `${d.fornitore} ${d.categoria} ${periodoTesto(d)} ${d.note} ${d.nomeOriginale} ${d.importo!=null?numIt(d.importo):''}`.toLowerCase().includes(filtri.q.toLowerCase())));
+    (!filtri.q || `${d.fornitore} ${d.categoria} ${periodoTesto(d)} ${d.note} ${d.nomeOriginale} ${d.importo!=null?numIt(d.importo):''} ${d.pagatoA||''} ${d.pagatoCon||''} ${d.numero||''} ${d.oggetto||''} ${d.account||''} ${dataIt(d.dataDoc)} ${dataIt(d.dataEmail)} ${dataIt(d.scadenza)}`.toLowerCase().includes(filtri.q.toLowerCase())));
   lista.sort((a,b)=>(b.dataDoc||'').localeCompare(a.dataDoc||''));
   let h = `<div class="filtri">
     <input id="fQ" placeholder="🔍 Cerca fornitore, importo…" value="${esc(filtri.q)}" style="min-width:100%">
@@ -799,10 +860,16 @@ function collegaEventi(){
   document.addEventListener('drop', e => importa(e.dataTransfer.files));
   await disegna();
   aggiornaIndicatore(); sincronizza(false);
-  setTimeout(async () => {   // recupero il numero fattura dei documenti letti prima
-    for (const d of DOCS.filter(x => x.numero === undefined && x.letto && x.blob)){
-      try { const info = analizzaTesto(await testoDaPdf(await d.blob.arrayBuffer()), FORN_EXTRA); d.numero = info.numero; await salvaDoc(d); } catch(e){}
+  setTimeout(async () => {   // recupero i campi nuovi dei documenti letti prima (una volta sola)
+    for (const d of DOCS.filter(x => x.oggetto === undefined && x.blob)){
+      try { const tx = d.letto ? await testoDaPdf(await d.blob.arrayBuffer()) : '';
+        const info = analizzaTesto(tx, FORN_EXTRA), ex = dettagliExtra(tx, d.nomeOriginale, d.tipo, d.fornitore);
+        if (d.numero === undefined || d.numero === null) d.numero = info.numero || null;
+        d.pagatoA = d.pagatoA || ex.pagatoA; d.pagatoCon = d.pagatoCon || ex.pagatoCon; d.oggetto = ex.oggetto; d.dataEmail = d.dataEmail || ex.dataEmail;
+        if (d.dataEmail && d.scadenza && d.dataDoc === d.scadenza && d.dataEmail < d.scadenza) d.dataDoc = d.dataEmail;
+        await salvaDoc(d); } catch(e){ console.warn(e); }
     }
+    disegna();
   }, 5000);
 
   // PDF condivisi dal telefono (Gmail, Download, app della banca…)
@@ -860,7 +927,7 @@ async function collegaSync(){
 async function rileggiDaControllare(){
   let n = 0;
   for (const d of DOCS.filter(x=>x.daControllare && x.letto)){
-    try { const info = analizzaTesto(await testoDaPdf(await d.blob.arrayBuffer()), FORN_EXTRA);
+    try { const testo = await testoDaPdf(await d.blob.arrayBuffer()); const info = completaInfo(analizzaTesto(testo, FORN_EXTRA), testo, d.nomeOriginale);
       Object.assign(d, info, {stato: info.tipo==='bolletta' ? 'da pagare' : info.tipo==='entrata' ? 'incassata' : info.tipo==='promemoria' ? 'promemoria' : 'pagata'}); d.nomeFile = nomeFile(d); await salvaDoc(d); n++; } catch(e){}
   }
   return n;
