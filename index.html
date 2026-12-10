@@ -170,6 +170,19 @@ function dataDopo(testo, chiavi){
   }
   return null;
 }
+function scadenzaDi(testo, chiavi){
+  let best = null;
+  for (const k of chiavi){
+    const re = new RegExp('(?:' + k + ')[^0-9]{0,35}?(?:' + DATA + ')','gi');
+    let m;
+    while ((m = re.exec(testo))){
+      if (/contratt|condizion|decorrenza|offert|validit|bonus/i.test(m[0])) continue;
+      const d = isoDaMatch(m,0);
+      if (d && (!best || m.index < best.i)) best = {i:m.index, d};
+    }
+  }
+  return best ? best.d : null;
+}
 function importoDopo(testo, chiavi){
   for (const k of chiavi){
     const re = new RegExp('(?:' + k + ')[^0-9\\-]{0,45}?' + NUM,'gi');
@@ -186,11 +199,11 @@ function periodoDi(t){
   const K = '(?:periodo di fatturazione|periodo di riferimento|periodo fatturato|periodo di consumo|periodo|consumi|competenza|bimestre|mensilit[aà]|fattura relativa a|relativa al periodo)';
   const ok = (da,a) => da && a && da <= a && (+a.slice(0,4)*12 + +a.slice(5)) - (+da.slice(0,4)*12 + +da.slice(5)) <= 12 ? {da, a} : null;
   // dal 01/09/2026 al 31/10/2026
-  let m = new RegExp(K + '[^0-9]{0,40}?(?:' + DATA + ')\\s*(?:al|a|fino al|-|–|/)\\s*(?:' + DATA + ')','i').exec(t);
-  if (m){ const d1 = isoDaMatch(m,0), d2 = isoDaMatch(m,6); const r = d1 && d2 && ok(d1.slice(0,7), d2.slice(0,7)); if (r) return r; }
+  let m, re = new RegExp(K + '[^0-9]{0,40}?(?:' + DATA + ')\\s*(?:al|a|fino al|-|–|—|/)\\s*(?:' + DATA + ')','gi');
+  while ((m = re.exec(t))){ const d1 = isoDaMatch(m,0), d2 = isoDaMatch(m,6); const r = d1 && d2 && ok(d1.slice(0,7), d2.slice(0,7)); if (r) return r; }
   // settembre - ottobre 2026 / set 2026 - ott 2026 / settembre/ottobre 2026
-  m = new RegExp(K + '[^0-9]{0,40}?\\b' + MESE_RE + '\\s*(\\d{4})?\\s*(?:-|–|/|a|e)\\s*' + MESE_RE + '\\s*(\\d{4})','i').exec(t);
-  if (m){ const a2 = +m[4], m1 = nMese(m[1]), m2 = nMese(m[3]); const a1 = m[2] ? +m[2] : (m1 > m2 ? a2 - 1 : a2);
+  re = new RegExp(K + '[^0-9]{0,40}?\\b' + MESE_RE + '\\s*(\\d{4})?\\s*(?:-|–|—|/|a|e)\\s*' + MESE_RE + '\\s*(\\d{4})','gi');
+  while ((m = re.exec(t))){ const a2 = +m[4], m1 = nMese(m[1]), m2 = nMese(m[3]); const a1 = m[2] ? +m[2] : (m1 > m2 ? a2 - 1 : a2);
     const r = m1 && m2 && ok(ym(a1,m1), ym(a2,m2)); if (r) return r; }
   // un solo mese: periodo ottobre 2026
   m = new RegExp(K + '[^0-9]{0,25}?\\b' + MESE_RE + '\\s+(\\d{4})','i').exec(t);
@@ -256,7 +269,7 @@ function analizzaTesto(testoOriginale, fornitoriExtra){
 
   // Date
   if (r.tipo === 'entrata') r.categoria = 'Entrate';
-  r.scadenza = r.tipo !== 'bolletta' ? null : dataDopo(t, ['data di scadenza','data scadenza','scadenza (?:pagamento|fattura|bolletta)?','scade il','da pagare entro','pagare entro','entro il']);
+  r.scadenza = r.tipo !== 'bolletta' ? null : scadenzaDi(t, ['data di scadenza','data scadenza','scadenza(?: (?:pagamento|fattura|bolletta))?','scade il','da pagare entro','pagare entro','entro il']);
   r.dataDoc = dataDopo(t, r.tipo !== 'bolletta'
     ? ['data (?:del )?versamento','data e ora','data (?:di )?accredito','data contabile','data (?:di )?esecuzione','data operazione','data (?:di )?addebito','data (?:del )?pagamento','data valuta','eseguit[oa] il','in data','data']
     : ['data (?:di )?emissione','emess[oa] il','data documento','data fattura','fattura (?:n\\.?|numero)[^0-9]{0,3}[\\w\\/\\-]+ del','del']);
