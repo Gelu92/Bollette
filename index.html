@@ -6,12 +6,27 @@
 <title>Bollette e Pagamenti</title>
 <link rel="manifest" href="manifest.json">
 <meta name="theme-color" content="#1f6f5c">
+<script>
+// tema chiaro / buio prima che la pagina si disegni (niente lampo bianco)
+function temaScelto(){ try { return localStorage.getItem('tema') || 'auto'; } catch(e){ return 'auto'; } }
+function applicaTema(){
+  const t = temaScelto(), buio = t === 'buio' || (t === 'auto' && matchMedia('(prefers-color-scheme: dark)').matches);
+  document.documentElement.dataset.tema = buio ? 'buio' : 'chiaro';
+  const m = document.querySelector('meta[name=theme-color]'); if (m) m.content = buio ? '#0E1116' : '#1f6f5c';
+  const b = document.getElementById('tema'); if (b) b.textContent = buio ? '☀️' : '🌙';
+}
+applicaTema();
+matchMedia('(prefers-color-scheme: dark)').addEventListener('change', applicaTema);
+</script>
 <link rel="icon" href="icon-192.png">
 <link rel="apple-touch-icon" href="icon-192.png">
 <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
 <style>
-:root{--verde:#1f6f5c;--verde2:#e3f1ec;--rosso:#c0392b;--rosso2:#fbe7e5;--arancio:#d68910;--arancio2:#fdf2e0;--sfondo:#f4f1ea;--carta:#fff;--testo:#1d2422;--grigio:#6b7572;--bordo:#e2ddd2}
+:root{--verde:#1f6f5c;--verde2:#e3f1ec;--rosso:#c0392b;--rosso2:#fbe7e5;--arancio:#d68910;--arancio2:#fdf2e0;--sfondo:#f4f1ea;--carta:#fff;--testo:#1d2422;--grigio:#6b7572;--bordo:#e2ddd2;--chip:#eee;--chipT:#555;--blu:#2563a8;--blu2:#e5effa;--traccia:#eee;color-scheme:light}
+:root[data-tema=buio]{--verde:#2e9c7f;--verde2:#173a31;--rosso:#ff7b6b;--rosso2:#3d1f1c;--arancio:#f0b046;--arancio2:#3a2c14;--sfondo:#0E1116;--carta:#181c24;--testo:#e9e7e1;--grigio:#9aa1ab;--bordo:#2a2f3a;--chip:#2a2f3a;--chipT:#c9ccd2;--blu:#7fb0ff;--blu2:#1b2a40;--traccia:#2a2f3a;color-scheme:dark}
+:root[data-tema=buio] .rd2 .ok{color:#5fd0ad}:root[data-tema=buio] body.trascina::after{background:rgba(14,17,22,.85)}
+#tema{background:transparent;color:#fff;padding:4px 8px;font-size:18px}
 *{box-sizing:border-box}
 body{margin:0;font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;background:var(--sfondo);color:var(--testo);font-size:16px;padding-bottom:env(safe-area-inset-bottom)}
 header{background:var(--verde);color:#fff;padding:14px 16px;display:flex;align-items:center;gap:10px;position:sticky;top:0;z-index:5}
@@ -43,11 +58,11 @@ nav button.on{background:var(--verde);color:#fff;border-color:var(--verde)}
 .sotto{color:var(--grigio);font-size:14px;margin-top:2px}
 .importo{font-weight:800;font-size:18px;white-space:nowrap}
 .azioni{display:flex;gap:6px;flex-wrap:wrap;margin-top:10px}
-.chip{display:inline-block;font-size:12px;font-weight:700;border-radius:20px;padding:2px 8px;margin-right:4px;background:#eee;color:#555}
+.chip{display:inline-block;font-size:12px;font-weight:700;border-radius:20px;padding:2px 8px;margin-right:4px;background:var(--chip);color:var(--chipT)}
 .chip.rosso{background:var(--rosso2);color:var(--rosso)}
 .chip.arancio{background:var(--arancio2);color:var(--arancio)}
 .chip.verde{background:var(--verde2);color:var(--verde)}
-.chip.blu{background:#e5effa;color:#2563a8}
+.chip.blu{background:var(--blu2);color:var(--blu)}
 .totale{display:flex;justify-content:space-between;align-items:center;font-weight:700;background:var(--verde);color:#fff;border-radius:14px;padding:14px;margin-bottom:10px}
 #blocco{position:fixed;inset:0;z-index:999;background:var(--sfondo);display:flex;align-items:center;justify-content:center;text-align:center;padding:20px}
 #blocco[hidden]{display:none}#blocco input{max-width:200px;text-align:center;font-size:22px;letter-spacing:6px;margin:16px auto 8px;display:block}
@@ -58,12 +73,12 @@ nav button.on{background:var(--verde);color:#fff;border-color:var(--verde)}
 .rd2 .ok{color:var(--verde)}.rd2 .ko{color:var(--rosso)}.rd2 .attesa{color:var(--arancio)}.rd2 a{color:inherit}
 .filtri{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px}
 .filtri>*{flex:1;min-width:120px}
-input,select,textarea{font:inherit;width:100%;padding:10px;border:1px solid var(--bordo);border-radius:10px;background:#fff;color:var(--testo)}
+input,select,textarea{font:inherit;width:100%;padding:10px;border:1px solid var(--bordo);border-radius:10px;background:var(--carta);color:var(--testo)}
 label{display:block;font-size:13px;font-weight:700;color:var(--grigio);margin:10px 0 4px}
 .due{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:0 10px}
 .due input,.due select{min-width:0;max-width:100%}
 input[type=month],input[type=date]{padding:10px 6px;font-size:15px}
-dialog{border:0;border-radius:16px;padding:0;width:min(560px,96vw);max-height:92vh}
+dialog{border:0;border-radius:16px;padding:0;background:var(--carta);color:var(--testo);width:min(560px,96vw);max-height:92vh}
 dialog::backdrop{background:rgba(0,0,0,.45)}
 .dtesta{background:var(--verde);color:#fff;padding:12px 16px;font-weight:700;display:flex;justify-content:space-between;gap:10px}
 .dcorpo{padding:4px 16px 16px;overflow:auto}
@@ -71,7 +86,7 @@ dialog::backdrop{background:rgba(0,0,0,.45)}
 .barra{display:flex;align-items:center;gap:8px;margin:5px 0;font-size:14px}
 .barra .et{width:92px;flex:none}
 .barra .et::first-letter{text-transform:uppercase}
-.barra .bg{flex:1;background:#eee;border-radius:6px;height:16px;overflow:hidden}
+.barra .bg{flex:1;background:var(--traccia);border-radius:6px;height:16px;overflow:hidden}
 .barra .fg{background:var(--verde);height:100%}
 .barra .val{width:92px;text-align:right;font-weight:700;flex:none}
 #toast{position:fixed;left:50%;bottom:20px;transform:translateX(-50%);background:#222;color:#fff;padding:10px 16px;border-radius:10px;display:none;z-index:50;max-width:90vw;text-align:center}
@@ -110,7 +125,7 @@ h3{margin:4px 0 8px}
   </div>
   <div class="barra"><div></div></div>
 </div>
-<header><h1>📄 Bollette e Pagamenti</h1><span id="statoSync" title="Sincronizzazione" style="font-size:13px;opacity:.9"></span><button id="installa" class="piccolo">Installa app</button></header>
+<header><h1>📄 Bollette e Pagamenti</h1><span id="statoSync" title="Sincronizzazione" style="font-size:13px;opacity:.9"></span><button id="tema" title="Modalità chiara / buio" aria-label="Cambia tema">🌙</button><button id="installa" class="piccolo">Installa app</button></header>
 <div class="wrap">
   <div id="banner"></div>
   <div id="drop" hidden>
@@ -1149,6 +1164,10 @@ async function vistaImpostazioni(){
     <p class="nota">Quando scrivi un fornitore nuovo l'app lo impara e la prossima volta lo riconosce da sola.</p>
     ${FORN_EXTRA.length ? FORN_EXTRA.map((f,i)=>`<div class="riga" style="margin:6px 0"><span class="grande">${esc(f.nome)} <span class="sotto">· ${esc(f.categoria)}</span></span><button class="piccolo rosso" data-togli="${i}">Togli</button></div>`).join('') : '<p class="nota">Ancora nessuno.</p>'}
   </div>
+  <div class="card"><h3>🌙 Aspetto</h3>
+    <p class="nota">Puoi cambiarlo anche col pulsante 🌙/☀️ in alto. «Automatico» segue il telefono o il PC (di sera diventa scuro se lo fa anche lui).</p>
+    <div class="modi">${['auto','chiaro','buio'].map(t => `<button data-tema="${t}" class="${temaScelto()===t?'on':''}">${t==='auto'?'Automatico':t==='chiaro'?'☀️ Chiaro':'🌙 Buio'}</button>`).join('')}</div>
+  </div>
   <div class="card"><h3>🔒 Blocco dell'app</h3>
     <p class="nota">${BLOCCO ? 'Attivo su questo dispositivo' + (BLOCCO.cred ? ' con impronta (o PIN).' : ' con PIN.') + ' Si blocca all\'apertura e dopo 1 minuto che non la usi.' : 'Fai aprire l\'app solo con la tua impronta (o un PIN). Vale solo per questo dispositivo: attivalo anche sull\'altro.'}</p>
     <div class="azioni">${BLOCCO ? '<button id="iBloccoOra">Blocca adesso</button><button class="rosso" id="iBloccoTogli">Togli il blocco</button>' : '<button class="pieno" id="iBloccoAttiva">Attiva il blocco</button>'}</div>
@@ -1181,6 +1200,7 @@ function collegaEventi(){
     ({apri:()=>apriPDF(d), pagata:()=>segnaPagata(d), contanti:()=>segnaContanti(d), modifica:()=>apriScheda(d,false), scarica:()=>scarica(d.blob, d.nomeFile)})[b.dataset.a]();
   });
   const on = (id, ev, fn) => { const e = $(id); if (e) e[ev] = fn; };
+  document.querySelectorAll('button[data-tema]').forEach(b => b.onclick = () => { scegliTema(b.dataset.tema); disegna(); });
   document.querySelectorAll('[data-modo]').forEach(b => b.onclick = () => { filtri.modo = b.dataset.modo; disegna(); });
   document.querySelectorAll('.apriForn').forEach(b => b.onclick = () => { filtri.fornAperto = filtri.fornAperto === b.dataset.forn ? '' : b.dataset.forn; disegna(); });
   document.querySelectorAll('[data-pdf]').forEach(a => a.onclick = e => { e.preventDefault(); e.stopPropagation(); const d = DOCS.find(x=>x.id===a.dataset.pdf); if (d) apriPDF(d); });
@@ -1247,6 +1267,7 @@ async function attivaBlocco(){
 async function togliBlocco(){ if (!confirm('Togliere il blocco su questo dispositivo?')) return; BLOCCO = null; await kvSet('blocco', null); disegna(); toast('Blocco tolto'); }
 
 // ---------- Avvio ----------
+function scegliTema(t){ try { localStorage.setItem('tema', t); } catch(e){} applicaTema(); }
 const inizioAvvio = Date.now();
 function chiudiAvvio(){ const a = $('#avvio'); if (!a || a.classList.contains('via')) return; setTimeout(() => { a.classList.add('via'); setTimeout(() => a.remove(), 500); }, Math.max(0, 1300 - (Date.now() - inizioAvvio))); }
 setTimeout(chiudiAvvio, 6000);   // in ogni caso non resta più di 6 secondi
@@ -1258,6 +1279,8 @@ setTimeout(chiudiAvvio, 6000);   // in ogni caso non resta più di 6 secondi
   SYNC = (await kvGet('sync')) || {};
   CANCELLATI = (await kvGet('cancellati')) || [];
   BLOCCO = (await kvGet('blocco')) || null;
+  applicaTema();
+  $('#tema').onclick = () => { scegliTema(document.documentElement.dataset.tema === 'buio' ? 'chiaro' : 'buio'); if (vista === 'impostazioni') disegna(); };
   $('#bloccoImpronta').onclick = provaImpronta; $('#bloccoOk').onclick = controllaPin;
   $('#bloccoPin').onkeydown = e => { if (e.key === 'Enter') controllaPin(); };
   blocca();
