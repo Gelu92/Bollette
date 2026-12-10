@@ -33,7 +33,7 @@ nav{display:flex;gap:6px;margin-bottom:12px;overflow-x:auto}
 nav button{flex:1;white-space:nowrap;background:var(--carta);color:var(--grigio);border:1px solid var(--bordo)}
 nav button.on{background:var(--verde);color:#fff;border-color:var(--verde)}
 .card{background:var(--carta);border:1px solid var(--bordo);border-radius:14px;padding:12px 14px;margin-bottom:10px}
-.riga{display:flex;align-items:center;gap:10px}
+.riga{display:flex;align-items:center;gap:10px}.gruppo>.riga,.mese.riga{justify-content:space-between}
 .riga .grande{flex:1;min-width:0}
 .forn{font-weight:700;font-size:17px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .sotto{color:var(--grigio);font-size:14px;margin-top:2px}
@@ -46,6 +46,10 @@ nav button.on{background:var(--verde);color:#fff;border-color:var(--verde)}
 .chip.blu{background:#e5effa;color:#2563a8}
 .totale{display:flex;justify-content:space-between;align-items:center;font-weight:700;background:var(--verde);color:#fff;border-radius:14px;padding:14px;margin-bottom:10px}
 .mese{font-weight:700;color:var(--grigio);margin:16px 4px 6px;text-transform:capitalize}
+.modi{display:flex;gap:6px;margin-bottom:10px}.modi button{flex:1}.modi button.on{background:var(--verde);color:#fff;border-color:var(--verde)}
+.gruppo .riga{align-items:baseline}.rigaDoc{border-top:1px solid var(--bordo);padding:8px 0;cursor:pointer}.rigaDoc:first-of-type{margin-top:6px}
+.rd1{display:flex;justify-content:space-between;gap:10px;font-size:14px}.rd1 b{white-space:nowrap}.rd2{font-size:13px;margin-top:3px}
+.rd2 .ok{color:var(--verde)}.rd2 .ko{color:var(--rosso)}.rd2 .attesa{color:var(--arancio)}.rd2 a{color:inherit}
 .filtri{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px}
 .filtri>*{flex:1;min-width:120px}
 input,select,textarea{font:inherit;width:100%;padding:10px;border:1px solid var(--bordo);border-radius:10px;background:#fff;color:var(--testo)}
@@ -465,6 +469,7 @@ async function importa(files, opz={}){
     d.nomeFile = nomeFile(d);
     await salvaDoc(d); DOCS.push(d); nuovi.push(d);
   }
+  if (nuovi.length) await abbinaTutto();
   toast(`${nuovi.length} nuovi` + (doppi ? `, ${doppi} già presenti (saltati)` : '') + (ignorati ? `, ${ignorati} ignorati` : ''));
   disegna();
   if (opz.dalleEmail){ if (nuovi.length) toast(`📧 ${nuovi.length} nuov${nuovi.length>1?'i documenti':'o documento'} dalle email: da controllare`, 5000); return nuovi; }
@@ -490,9 +495,26 @@ function abbinamento(p){
     if (senza.length) return senza[0];
   }
   if (p.importo == null) return null;
-  const cand = bolletteAperte().filter(b => b.importo != null && Math.abs(b.importo - p.importo) < 0.02);
-  cand.sort((a,b) => (a.fornitore===p.fornitore?0:1) - (b.fornitore===p.fornitore?0:1) || (a.scadenza||'').localeCompare(b.scadenza||''));
+  const t1 = new Date((p.dataDoc||oggi())+'T12:00');
+  const dist = b => Math.abs(new Date((b.scadenza||b.dataDoc||oggi())+'T12:00') - t1) / 86400000;
+  const cand = DOCS.filter(b => b.tipo==='bolletta' && !b.ricevutaId && b.id!==p.id && b.importo != null && Math.abs(b.importo - p.importo) < 0.02
+      && (b.stato==='da pagare' || !b.dataPagamento || Math.abs(new Date(b.dataPagamento+'T12:00') - t1) < 15*86400000)
+      && dist(b) <= 45 && (!p.fornitore || !b.fornitore || b.fornitore===p.fornitore || p.fornitore==='Poste Italiane' || p.fornitore==='PayPal'));
+  cand.sort((a,b) => (a.fornitore===p.fornitore?0:1) - (b.fornitore===p.fornitore?0:1) || dist(a) - dist(b));
   return cand[0] || null;
+}
+// la ricevuta giusta per una bolletta (per quando la segni pagata)
+function ricevutaPer(b){
+  const libere = DOCS.filter(p => p.tipo==='pagamento' && !p.collegatoA);
+  return libere.filter(p => abbinamento(p) === b)[0] || null;
+}
+// abbina da solo tutte le ricevute libere alle bollette
+async function abbinaTutto(){
+  let n = 0;
+  for (const p of DOCS.filter(x => x.tipo==='pagamento' && !x.collegatoA)){
+    const b = abbinamento(p); if (b){ await collega(p, b.id); n++; }
+  }
+  return n;
 }
 function apriScheda(d, inCoda){
   const nomiForn = [...new Set([...FORN_EXTRA.map(f=>f.nome), ...FORNITORI_BASE.map(f=>f[0]), ...BANCHE.map(b=>b[0]), ...DOCS.map(x=>x.fornitore).filter(Boolean)])].sort();
@@ -638,7 +660,9 @@ async function elimina(d){
 }
 
 async function segnaPagata(d){
-  d.stato = 'pagata'; d.dataPagamento = oggi(); await salvaDoc(d); disegna(); toast('Segnata come pagata ✓');
+  const r = ricevutaPer(d);
+  if (r){ await collega(r, d.id); disegna(); toast(`Pagata ✓ e abbinata alla ricevuta del ${dataIt(r.dataDoc)}`, 5000); return; }
+  d.stato = 'pagata'; d.dataPagamento = oggi(); await salvaDoc(d); disegna(); toast('Segnata come pagata ✓ La ricevuta, quando arriva, la abbino da sola.', 5000);
 }
 
 // ---------- Cartella sul PC (Chrome/Edge) ----------
@@ -753,21 +777,83 @@ function vistaDaPagare(){
   return h + aperte.map(scheda).join('');
 }
 
+function meseDi(d){ return ((d.tipo==='bolletta' || d.tipo==='promemoria') ? (d.scadenza || d.dataDoc) : d.dataDoc || d.dataEmail || '').slice(0,7); }
+function rigaArch(d){
+  const r = d.ricevutaId ? DOCS.find(x=>x.id===d.ricevutaId) : null;
+  const ctrl = d.daControllare ? ' <span class="chip blu">da controllare</span>' : '';
+  let su = '', giu = '', imp = euro(d.importo), cl = '';
+  if (d.tipo === 'bolletta'){
+    su = `📄 Bolletta${d.periodoDa ? ' ' + periodoTesto(d) : ''}${d.scadenza ? ' · scad. ' + dataIt(d.scadenza) : ''}`;
+    if (d.stato === 'pagata') giu = `<span class="ok">✅ Pagata il ${dataIt(r ? r.dataDoc : d.dataPagamento)}${r && r.pagatoCon ? ' · ' + esc(r.pagatoCon) : ''}${r ? ' · <a href="#" data-pdf="' + r.id + '">ricevuta</a>' : (d.addebitoAuto ? ' · addebito sul conto' : ' · senza ricevuta')}</span>`;
+    else if (d.scadenza){ const g = giorniA(d.scadenza); giu = g < 0 ? `<span class="ko">⚠️ Scaduta da ${-g} gg</span>` : `<span class="attesa">⏳ Da pagare · ${g === 0 ? 'scade oggi' : 'tra ' + g + ' gg'}</span>`; }
+    else giu = '<span class="attesa">⏳ Da pagare</span>';
+  } else if (d.tipo === 'promemoria'){
+    su = `🔔 Promemoria${d.pagatoA ? ' · ' + esc(d.pagatoA) : ''}${d.scadenza ? ' · addebito ' + dataIt(d.scadenza) : ''}`;
+  } else if (d.tipo === 'entrata'){
+    su = `⬇️ ${esc(d.oggetto || 'Entrata')} · ${dataIt(d.dataDoc)}`; imp = '+' + euro(d.importo); cl = ' style="color:var(--verde)"';
+  } else {
+    const b = d.collegatoA ? DOCS.find(x=>x.id===d.collegatoA) : null;
+    su = `💳 Pagamento ${dataIt(d.dataDoc)}${d.pagatoA ? ' · ' + esc(d.pagatoA) : ''}${d.pagatoCon ? ' · ' + esc(d.pagatoCon) : ''}`;
+    if (b) giu = `<span class="ok">🔗 Paga la bolletta ${b.fornitore ? esc(b.fornitore) + ' ' : ''}con scad. ${dataIt(b.scadenza)}</span>`;
+  }
+  return `<div class="rigaDoc" data-doc="${d.id}"><div class="rd1"><span>${su}${ctrl}</span><b${cl}>${imp}</b></div>${giu ? '<div class="rd2">' + giu + '</div>' : ''}</div>`;
+}
+function gruppoFornitore(nome, docs, titolo){
+  const visti = new Set(docs.filter(d=>d.tipo==='bolletta' && d.ricevutaId).map(d=>d.ricevutaId));
+  const righe = docs.filter(d => !visti.has(d.id)).sort((a,b)=>(meseDi(b)+(b.dataDoc||'')).localeCompare(meseDi(a)+(a.dataDoc||'')));
+  const cat = (docs.find(d=>d.categoria) || {}).categoria || '';
+  return `<div class="card gruppo"><div class="riga"><b>${esc(titolo || nome)}</b><span class="sotto">${esc(cat)}</span></div>${righe.map(rigaArch).join('')}</div>`;
+}
+function totaliMese(docs){
+  const usc = docs.filter(d=>d.tipo==='bolletta' || (d.tipo==='pagamento' && !d.collegatoA)).reduce((s,d)=>s+(d.importo||0),0);
+  const ent = docs.filter(d=>d.tipo==='entrata').reduce((s,d)=>s+(d.importo||0),0);
+  return `uscite ${euro(usc)}${ent ? ' · entrate ' + euro(ent) : ''}`;
+}
 function vistaArchivio(){
-  const anni = [...new Set(DOCS.map(d=>(d.dataDoc||'').slice(0,4)).filter(Boolean))].sort().reverse();
+  const modo = filtri.modo || 'mese';
+  const anni = [...new Set(DOCS.map(d=>meseDi(d).slice(0,4)).filter(Boolean))].sort().reverse();
   let lista = DOCS.filter(d =>
-    (!filtri.anno || (d.dataDoc||'').startsWith(filtri.anno)) && (!filtri.cat || d.categoria===filtri.cat) && (!filtri.tipo || d.tipo===filtri.tipo) &&
+    (!filtri.anno || meseDi(d).startsWith(filtri.anno)) && (!filtri.cat || d.categoria===filtri.cat) && (!filtri.tipo || d.tipo===filtri.tipo) &&
     (!filtri.q || `${d.fornitore} ${d.categoria} ${periodoTesto(d)} ${d.note} ${d.nomeOriginale} ${d.importo!=null?numIt(d.importo):''} ${d.pagatoA||''} ${d.pagatoCon||''} ${d.numero||''} ${d.oggetto||''} ${d.account||''} ${dataIt(d.dataDoc)} ${dataIt(d.dataEmail)} ${dataIt(d.scadenza)}`.toLowerCase().includes(filtri.q.toLowerCase())));
-  lista.sort((a,b)=>(b.dataDoc||'').localeCompare(a.dataDoc||''));
-  let h = `<div class="filtri">
-    <input id="fQ" placeholder="🔍 Cerca fornitore, importo…" value="${esc(filtri.q)}" style="min-width:100%">
+  let h = `<div class="modi"><button data-modo="mese" class="${modo==='mese'?'on':''}">Per mese</button><button data-modo="fornitore" class="${modo==='fornitore'?'on':''}">Per fornitore</button></div>
+  <div class="filtri">
+    <input id="fQ" placeholder="🔍 Cerca fornitore, importo, negozio, carta…" value="${esc(filtri.q)}" style="min-width:100%">
     <select id="fAnno"><option value="">Tutti gli anni</option>${anni.map(a=>`<option ${a===filtri.anno?'selected':''}>${a}</option>`).join('')}</select>
     <select id="fCat"><option value="">Tutte le categorie</option>${CATEGORIE.map(c=>`<option ${c===filtri.cat?'selected':''}>${c}</option>`).join('')}</select>
-    <select id="fTipo"><option value="">Bollette e ricevute</option><option value="bolletta" ${filtri.tipo==='bolletta'?'selected':''}>Solo bollette</option><option value="pagamento" ${filtri.tipo==='pagamento'?'selected':''}>Solo ricevute</option><option value="entrata" ${filtri.tipo==='entrata'?'selected':''}>Solo entrate</option><option value="promemoria" ${filtri.tipo==='promemoria'?'selected':''}>Solo promemoria</option></select>
+    <select id="fTipo"><option value="">Tutti i tipi</option><option value="bolletta" ${filtri.tipo==='bolletta'?'selected':''}>Solo bollette</option><option value="pagamento" ${filtri.tipo==='pagamento'?'selected':''}>Solo ricevute</option><option value="entrata" ${filtri.tipo==='entrata'?'selected':''}>Solo entrate</option><option value="promemoria" ${filtri.tipo==='promemoria'?'selected':''}>Solo promemoria</option></select>
   </div>`;
   if (!lista.length) return h + '<div class="vuoto">Nessun documento.</div>';
-  let mese = '';
-  for (const d of lista){ const m = (d.dataDoc||'').slice(0,7); if (m !== mese){ mese = m; h += `<div class="mese">${m ? nomeMese(m) : 'Senza data'}</div>`; } h += scheda(d); }
+  // una ricevuta abbinata va nello stesso mese e fornitore della sua bolletta
+  const casa = d => { const b = d.tipo==='pagamento' && d.collegatoA ? DOCS.find(x=>x.id===d.collegatoA) : null; return b && lista.includes(b) ? b : d; };
+  const forn = d => casa(d).fornitore || '';
+  if (modo === 'fornitore'){
+    const perF = {}; for (const d of lista){ const f = forn(d) || 'Senza fornitore'; (perF[f] = perF[f] || []).push(d); }
+    const nomi = Object.keys(perF).sort((a,b)=> a==='Senza fornitore' ? 1 : b==='Senza fornitore' ? -1 : a.localeCompare(b));
+    for (const f of nomi){
+      const docs = perF[f], aperto = filtri.fornAperto === f;
+      const usc = docs.filter(d=>d.tipo==='bolletta' || (d.tipo==='pagamento' && !d.collegatoA)).reduce((s,d)=>s+(d.importo||0),0);
+      const daPag = docs.filter(d=>d.tipo==='bolletta' && d.stato==='da pagare').length;
+      h += `<div class="card gruppo"><div class="riga apriForn" data-forn="${esc(f)}" style="cursor:pointer"><span><b>${aperto?'▾':'▸'} ${esc(f)}</b><br><span class="sotto">${docs.length} documenti · ${euro(usc)}${daPag ? ' · <span style="color:var(--rosso)">' + daPag + ' da pagare</span>' : ''}</span></span></div>`;
+      if (aperto){
+        const perM = {}; for (const d of docs){ const m = meseDi(casa(d)) || ''; (perM[m] = perM[m] || []).push(d); }
+        for (const m of Object.keys(perM).sort().reverse()){
+          const vis = new Set(perM[m].filter(d=>d.tipo==='bolletta' && d.ricevutaId).map(d=>d.ricevutaId));
+          h += `<div class="mese" style="margin-top:10px">${m ? nomeMese(m) : 'Senza data'}</div>` + perM[m].filter(d=>!vis.has(d.id)).map(rigaArch).join('');
+        }
+      }
+      h += '</div>';
+    }
+    return h;
+  }
+  const perM = {}; for (const d of lista){ const m = meseDi(casa(d)) || ''; (perM[m] = perM[m] || []).push(d); }
+  for (const m of Object.keys(perM).sort().reverse()){
+    const docs = perM[m];
+    h += `<div class="mese riga"><span>${m ? nomeMese(m) : 'Senza data'}</span><span class="sotto" style="text-transform:none">${totaliMese(docs)}</span></div>`;
+    const perF = {}; for (const d of docs){ const f = forn(d); (perF[f] = perF[f] || []).push(d); }
+    const conNome = Object.keys(perF).filter(Boolean).sort((a,b)=>a.localeCompare(b));
+    for (const f of conNome) h += gruppoFornitore(f, perF[f]);
+    if (perF['']) h += gruppoFornitore('', perF[''], 'Altri pagamenti');
+  }
   return h;
 }
 
@@ -848,6 +934,10 @@ function collegaEventi(){
     ({apri:()=>apriPDF(d), pagata:()=>segnaPagata(d), modifica:()=>apriScheda(d,false), scarica:()=>scarica(d.blob, d.nomeFile)})[b.dataset.a]();
   });
   const on = (id, ev, fn) => { const e = $(id); if (e) e[ev] = fn; };
+  document.querySelectorAll('[data-modo]').forEach(b => b.onclick = () => { filtri.modo = b.dataset.modo; disegna(); });
+  document.querySelectorAll('.apriForn').forEach(b => b.onclick = () => { filtri.fornAperto = filtri.fornAperto === b.dataset.forn ? '' : b.dataset.forn; disegna(); });
+  document.querySelectorAll('[data-pdf]').forEach(a => a.onclick = e => { e.preventDefault(); e.stopPropagation(); const d = DOCS.find(x=>x.id===a.dataset.pdf); if (d) apriPDF(d); });
+  document.querySelectorAll('.rigaDoc').forEach(r => r.onclick = () => { const d = DOCS.find(x=>x.id===r.dataset.doc); if (d) apriScheda(d, false); });
   on('#vaiCtrl','onclick',()=>{ coda = DOCS.filter(d=>d.daControllare).map(d=>d.id); prossimoDaControllare(); });
   on('#fQ','oninput',e=>{ filtri.q = e.target.value; const pos = e.target.selectionStart; disegna().then(()=>{ const q=$('#fQ'); q.focus(); q.setSelectionRange(pos,pos); }); });
   on('#fAnno','onchange',e=>{ filtri.anno = e.target.value; disegna(); });
@@ -1032,6 +1122,7 @@ async function sincronizza(manuale){
         } } catch(e){ console.warn(e); }
     }
     if (await pulisciIgnorati()) cambiato = true;
+    if (await abbinaTutto()) cambiato = true;
     ultimoSync = Date.now();
   } catch(e){
     console.warn(e);
