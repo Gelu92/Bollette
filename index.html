@@ -92,7 +92,7 @@ h3{margin:4px 0 8px}
 
 <script>
 /*PARSER-START*/
-const CATEGORIE = ['Luce','Gas','Luce e gas','Acqua','Telefono e internet','Rifiuti e tasse','Affitto','Assicurazione','Fornitori bar','Banca','Altro'];
+const CATEGORIE = ['Luce','Gas','Luce e gas','Acqua','Telefono e internet','Rifiuti e tasse','Auto e bollo','Abbonamenti','Acquisti','Affitto','Assicurazione','Fornitori bar','Entrate','Banca','Altro'];
 const FORNITORI_BASE = [
  ['Enel',['enel energia','servizio elettrico nazionale','enel'],'Luce'],
  ['A2A',['a2a energia','a2a'],'Luce e gas'],
@@ -125,6 +125,17 @@ const FORNITORI_BASE = [
  ['GORI',['gori spa','gori s.p.a'],'Acqua'],
  ['Agenzia delle Entrate',['agenzia delle entrate','modello f24','delega f24'],'Rifiuti e tasse'],
  ['Comune (TARI)',['tari','tassa rifiuti','tributo rifiuti'],'Rifiuti e tasse'],
+ ['ACI - Bollo auto',['automobile club','bollonet','tassa automobilistica','identificativo bollo','aci'],'Auto e bollo'],
+ ['Spotify',['spotify'],'Abbonamenti'],
+ ['Netflix',['netflix'],'Abbonamenti'],
+ ['Disney+',['disney+','disney plus'],'Abbonamenti'],
+ ['DAZN',['dazn'],'Abbonamenti'],
+ ['Apple',['apple distribution','apple.com/bill','apple'],'Abbonamenti'],
+ ['Google',['google payment','google play','google ireland'],'Abbonamenti'],
+ ['Amazon',['amazon eu','amazon.it','amazon'],'Acquisti'],
+ ['eBay',['ebay'],'Acquisti'],
+ ['Zalando',['zalando'],'Acquisti'],
+ ['PayPal',['paypal'],'Acquisti'],
 ];
 const BANCHE = [
  ['Intesa Sanpaolo',['intesa sanpaolo']],['UniCredit',['unicredit']],['BPER',['bper banca','bper']],
@@ -134,7 +145,7 @@ const BANCHE = [
  ['Revolut',['revolut']],['Banca Sella',['banca sella']],['BCC',['credito cooperativo']],['Nexi',['nexi']]
 ];
 const MESI = {gennaio:1,febbraio:2,marzo:3,aprile:4,maggio:5,giugno:6,luglio:7,agosto:8,settembre:9,ottobre:10,novembre:11,dicembre:12};
-const NUM = '(-?\\d{1,3}(?:\\.\\d{3})+,\\d{2}|-?\\d+,\\d{2})';
+const NUM = '(-?\\d{1,3}(?:\\.\\d{3})+,\\d{2}|-?\\d+,\\d{2}|-?\\d+\\.\\d{2}(?![\\d.,]))';
 const DATA = '(\\d{1,2})\\s?[\\/\\-.]\\s?(\\d{1,2})\\s?[\\/\\-.]\\s?(\\d{4}|\\d{2})(?!\\d)|(\\d{1,2})\\s+(' + Object.keys(MESI).join('|') + ')\\s+(\\d{4})';
 
 function escRe(s){return s.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')}
@@ -142,7 +153,7 @@ function trovaParola(testo, parola){
   const m = new RegExp('(^|[^a-z0-9à-ù])' + escRe(parola) + '(?=$|[^a-z0-9à-ù])','i').exec(testo);
   return m ? m.index + m[1].length : -1;
 }
-function aNumero(s){return parseFloat(s.replace(/\./g,'').replace(',','.'))}
+function aNumero(s){ return s.includes(',') ? parseFloat(s.replace(/\./g,'').replace(',','.')) : parseFloat(s); }
 function isoDaMatch(m, off){
   let g, me, a;
   if (m[off+1]) { g=+m[off+1]; me=+m[off+2]; a=m[off+3]; }
@@ -192,9 +203,11 @@ function analizzaTesto(testoOriginale, fornitoriExtra){
   if (!t.trim()) return r;
 
   // Tipo: ricevuta di pagamento o bolletta/fattura
-  const parolePag = /(ricevuta (di |del )?(pagamento|bonifico)|esito (dell'|del )?(operazione|pagamento)|bonifico (sepa )?(eseguito|disposto|effettuato)|pagamento (eseguito|effettuato|riuscito)|quietanza|disposizione di bonifico|contabile|cro\b|trn\b|ricevuta f24|delega f24 pagata)/;
+  const parolePag = /(data (del )?versamento|versamento n|pagamento [eè] andato a buon fine|metodo di pagamento|pagato con|ricevuta (di |del )?(pagamento|bonifico)|esito (dell'|del )?(operazione|pagamento)|bonifico (sepa )?(eseguito|disposto|effettuato)|pagamento (eseguito|effettuato|riuscito)|quietanza|disposizione di bonifico|contabile|cro\b|trn\b|ricevuta f24|delega f24 pagata)/;
   const paroleBoll = /(totale da pagare|importo da pagare|bolletta|fattura n|numero fattura|n\. fattura|periodo di fatturazione|scadenza)/;
-  if (parolePag.test(t) && !/(totale da pagare|importo da pagare|periodo di fatturazione)/.test(t)) r.tipo = 'pagamento';
+  const daPagare = /(totale da pagare|importo da pagare|periodo di fatturazione)/.test(t);
+  if (!daPagare && /(accredito (dello )?stipendio|a tuo favore|a vostro favore|bonifico (in entrata|ricevuto)|cedolino|busta paga|netto in busta|accredito)/.test(t) && !/addebito/.test(t)) r.tipo = 'entrata';
+  else if (parolePag.test(t) && !daPagare) r.tipo = 'pagamento';
   else if (!paroleBoll.test(t) && /(bonifico|addebito|pagamento)/.test(t) && /(beneficiario|ordinante|data esecuzione|data operazione)/.test(t)) r.tipo = 'pagamento';
 
   // Fornitore: quello che compare per primo nel testo
@@ -231,8 +244,8 @@ function analizzaTesto(testoOriginale, fornitoriExtra){
   }
 
   // Importo
-  r.importo = importoDopo(t, r.tipo === 'pagamento'
-    ? ['importo (?:del )?bonifico','importo (?:dell\'|della )?operazione','importo pagato','importo addebitato','importo totale','totale (?:delega|pagato|addebitato)','saldo finale','importo','totale']
+  r.importo = importoDopo(t, r.tipo !== 'bolletta'
+    ? ['netto (?:a pagare|in busta|del mese)','importo accreditato','importo (?:del )?bonifico','importo (?:dell\'|della )?operazione','importo pagato','importo addebitato','importo totale','totale (?:delega|pagato|addebitato)','saldo finale','importo','totale']
     : ['totale da pagare','importo da pagare','totale bolletta','totale fattura','totale documento','totale da versare','importo totale','totale a debito','saldo da pagare','importo','totale']);
   if (r.importo == null){
     const re = new RegExp('(?:€|eur|euro)\\s?' + NUM + '|' + NUM + '\\s?(?:€|eur\\b|euro)','gi');
@@ -242,9 +255,10 @@ function analizzaTesto(testoOriginale, fornitoriExtra){
   }
 
   // Date
-  r.scadenza = r.tipo === 'pagamento' ? null : dataDopo(t, ['data di scadenza','data scadenza','scadenza (?:pagamento|fattura|bolletta)?','scade il','da pagare entro','pagare entro','entro il']);
-  r.dataDoc = dataDopo(t, r.tipo === 'pagamento'
-    ? ['data (?:di )?esecuzione','data operazione','data (?:di )?addebito','data (?:del )?pagamento','data valuta','eseguit[oa] il','in data','data']
+  if (r.tipo === 'entrata') r.categoria = 'Entrate';
+  r.scadenza = r.tipo !== 'bolletta' ? null : dataDopo(t, ['data di scadenza','data scadenza','scadenza (?:pagamento|fattura|bolletta)?','scade il','da pagare entro','pagare entro','entro il']);
+  r.dataDoc = dataDopo(t, r.tipo !== 'bolletta'
+    ? ['data (?:del )?versamento','data e ora','data (?:di )?accredito','data contabile','data (?:di )?esecuzione','data operazione','data (?:di )?addebito','data (?:del )?pagamento','data valuta','eseguit[oa] il','in data','data']
     : ['data (?:di )?emissione','emess[oa] il','data documento','data fattura','fattura (?:n\\.?|numero)[^0-9]{0,3}[\\w\\/\\-]+ del','del']);
   if (!r.dataDoc){
     const m = new RegExp(DATA,'i').exec(t);
@@ -298,7 +312,7 @@ async function impronta(buf){ const h = await crypto.subtle.digest('SHA-256', bu
 
 function nomeFile(d){
   const ym = (d.dataDoc || d.scadenza || oggi()).slice(0,7);
-  const tipo = d.tipo === 'pagamento' ? 'Ricevuta' : 'Bolletta';
+  const tipo = d.tipo === 'pagamento' ? 'Ricevuta' : d.tipo === 'entrata' ? 'Entrata' : 'Bolletta';
   const imp = d.importo != null ? ' ' + numIt(d.importo) + ' EUR' : '';
   let base = pulito(`${ym} ${d.fornitore || 'Sconosciuto'} - ${tipo}${imp}`);
   let nome = base + '.pdf', n = 2;
@@ -388,7 +402,7 @@ function apriScheda(d, inCoda){
     <p class="nota">📎 ${esc(d.nomeOriginale)} ${d.letto ? '' : '<br><b style="color:var(--rosso)">Non sono riuscito a leggere il testo (forse è una scansione): compila tu i campi.</b>'}</p>
     <button class="piccolo" id="sApri">Apri il PDF</button>
     <label>Tipo</label>
-    <select id="sTipo"><option value="bolletta">Bolletta / fattura</option><option value="pagamento">Ricevuta di pagamento</option></select>
+    <select id="sTipo"><option value="bolletta">Bolletta / fattura da pagare</option><option value="pagamento">Ricevuta di pagamento (soldi usciti)</option><option value="entrata">Soldi in entrata (accredito, rimborso…)</option></select>
     <label>Fornitore</label>
     <input id="sForn" list="listaForn" value="${esc(d.fornitore)}" placeholder="Es. Enel, TIM, Metro…">
     <datalist id="listaForn">${nomiForn.map(n=>`<option value="${esc(n)}">`).join('')}</datalist>
@@ -418,8 +432,8 @@ function apriScheda(d, inCoda){
       <button class="rosso" id="sElimina">Elimina</button>
     </div>`;
   $('#sTipo').value = d.tipo; $('#sStato').value = d.stato;
-  const aggiornaTipo = () => { const p = $('#sTipo').value === 'pagamento';
-    document.querySelectorAll('.soloBoll').forEach(e=>e.style.display=p?'none':''); document.querySelectorAll('.soloPag').forEach(e=>e.style.display=p?'':'none'); };
+  const aggiornaTipo = () => { const v = $('#sTipo').value;
+    document.querySelectorAll('.soloBoll').forEach(e=>e.style.display=v==='bolletta'?'':'none'); document.querySelectorAll('.soloPag').forEach(e=>e.style.display=v==='pagamento'?'':'none'); };
   aggiornaTipo(); $('#sTipo').onchange = aggiornaTipo;
   $('#sForn').onchange = () => { const f = [...FORN_EXTRA.map(f=>[f.nome,0,f.categoria]),...FORNITORI_BASE].find(x=>x[0].toLowerCase()===$('#sForn').value.trim().toLowerCase()); if (f) $('#sCat').value = f[2]; };
   $('#sApri').onclick = () => apriPDF(d);
@@ -455,6 +469,9 @@ async function confermaScheda(d, senzaModulo){
       const prima = d.stato; d.stato = $('#sStato').value;
       if (d.stato === 'pagata' && prima !== 'pagata' && !d.dataPagamento) d.dataPagamento = oggi();
       if (d.stato === 'da pagare') d.dataPagamento = null;
+    } else if (d.tipo === 'entrata'){
+      d.stato = 'incassata'; d.scadenza = null;
+      if (d.collegatoA) await collega(d, null);
     } else {
       d.stato = 'pagata';
       await collega(d, $('#sColl').value || null);
@@ -573,13 +590,14 @@ async function ripristinaZip(file){
 function scheda(d){
   let chip = '';
   if (d.daControllare) chip += '<span class="chip blu">da controllare</span>';
-  if (d.tipo === 'pagamento') chip += '<span class="chip verde">ricevuta</span>' + (d.collegatoA ? '' : '<span class="chip">non abbinata</span>');
+  if (d.tipo === 'entrata') chip += '<span class="chip verde">⬇ soldi in entrata</span>';
+  else if (d.tipo === 'pagamento') chip += '<span class="chip verde">ricevuta</span>' + (d.collegatoA ? '' : '<span class="chip">non abbinata</span>');
   else if (d.stato === 'pagata') chip += '<span class="chip verde">pagata' + (d.ricevutaId ? ' · con ricevuta' : '') + '</span>';
   else if (d.scadenza){ const g = giorniA(d.scadenza);
     chip += g < 0 && d.addebitoAuto ? '<span class="chip blu">già addebitata? premi Pagata</span>' : g < 0 ? `<span class="chip rosso">scaduta da ${-g} gg</span>` : g === 0 ? '<span class="chip rosso">scade oggi</span>' : g <= 7 ? `<span class="chip arancio">scade tra ${g} gg</span>` : '<span class="chip">da pagare</span>'; }
   else chip += '<span class="chip">da pagare</span>';
   if (d.addebitoAuto && d.stato !== 'pagata' && !(d.scadenza && giorniA(d.scadenza) < 0)) chip += '<span class="chip blu">addebito automatico</span>';
-  const sotto = d.tipo === 'pagamento' ? `pagato il ${dataIt(d.dataDoc)}` : `${esc(d.categoria)} · ${d.scadenza ? 'scad. ' + dataIt(d.scadenza) : 'del ' + dataIt(d.dataDoc)}`
+  const sotto = d.tipo === 'entrata' ? `${esc(d.categoria)} · ricevuto il ${dataIt(d.dataDoc)}` : d.tipo === 'pagamento' ? `${esc(d.categoria)} · pagato il ${dataIt(d.dataDoc)}` : `${esc(d.categoria)} · ${d.scadenza ? 'scad. ' + dataIt(d.scadenza) : 'del ' + dataIt(d.dataDoc)}`
     + (d.tipo === 'bolletta' && d.periodoDa ? `<br>📅 Periodo: <b style="color:var(--testo)">${periodoTesto(d)}</b>` : '');
   return `<div class="card" data-id="${d.id}">
     <div class="riga"><div class="grande"><div class="forn">${esc(d.fornitore || 'Fornitore sconosciuto')}</div><div class="sotto">${sotto}</div></div><div class="importo">${euro(d.importo)}</div></div>
@@ -613,7 +631,7 @@ function vistaArchivio(){
     <input id="fQ" placeholder="🔍 Cerca fornitore, importo…" value="${esc(filtri.q)}" style="min-width:100%">
     <select id="fAnno"><option value="">Tutti gli anni</option>${anni.map(a=>`<option ${a===filtri.anno?'selected':''}>${a}</option>`).join('')}</select>
     <select id="fCat"><option value="">Tutte le categorie</option>${CATEGORIE.map(c=>`<option ${c===filtri.cat?'selected':''}>${c}</option>`).join('')}</select>
-    <select id="fTipo"><option value="">Bollette e ricevute</option><option value="bolletta" ${filtri.tipo==='bolletta'?'selected':''}>Solo bollette</option><option value="pagamento" ${filtri.tipo==='pagamento'?'selected':''}>Solo ricevute</option></select>
+    <select id="fTipo"><option value="">Bollette e ricevute</option><option value="bolletta" ${filtri.tipo==='bolletta'?'selected':''}>Solo bollette</option><option value="pagamento" ${filtri.tipo==='pagamento'?'selected':''}>Solo ricevute</option><option value="entrata" ${filtri.tipo==='entrata'?'selected':''}>Solo entrate</option></select>
   </div>`;
   if (!lista.length) return h + '<div class="vuoto">Nessun documento.</div>';
   let mese = '';
@@ -628,15 +646,18 @@ function barre(coppie){
 function vistaRiepilogo(){
   const anni = [...new Set(DOCS.map(d=>(d.dataDoc||'').slice(0,4)).filter(Boolean))].sort().reverse();
   const anno = filtri.annoRiep && anni.includes(filtri.annoRiep) ? filtri.annoRiep : (anni[0] || String(new Date().getFullYear()));
-  const boll = DOCS.filter(d=>d.tipo==='bolletta' && (d.dataDoc||'').startsWith(anno));
-  if (!boll.length) return '<div class="vuoto">Ancora nessuna bolletta da riassumere.</div>';
+  // spese = bollette + ricevute senza bolletta (abbonamenti, bollo, acquisti…)
+  const boll = DOCS.filter(d=>(d.tipo==='bolletta' || (d.tipo==='pagamento' && !d.collegatoA)) && (d.dataDoc||'').startsWith(anno));
+  const entr = DOCS.filter(d=>d.tipo==='entrata' && (d.dataDoc||'').startsWith(anno));
+  if (!boll.length && !entr.length) return '<div class="vuoto">Ancora niente da riassumere.</div>';
   const somma = f => boll.reduce((m,d)=>{ const k=f(d); m[k]=(m[k]||0)+(d.importo||0); return m; },{});
   const perMese = somma(d=>d.dataDoc.slice(5,7));
   const mesi = Array.from({length:12},(_,i)=>String(i+1).padStart(2,'0')).map(m=>[new Date(`${anno}-${m}-15`).toLocaleDateString('it-IT',{month:'short'}), perMese[m]||0]);
   const ord = o => Object.entries(o).sort((a,b)=>b[1]-a[1]);
   const tot = boll.reduce((s,d)=>s+(d.importo||0),0);
   return `<div class="filtri"><select id="rAnno">${anni.map(a=>`<option ${a===anno?'selected':''}>${a}</option>`).join('')}</select></div>
-    <div class="totale"><span>Totale bollette ${anno}</span><span>${euro(tot)}</span></div>
+    <div class="totale"><span>Spese ${anno}</span><span>${euro(tot)}</span></div>
+    ${entr.length ? `<div class="totale" style="background:#2563a8"><span>Entrate ${anno}</span><span>${euro(entr.reduce((s,d)=>s+(d.importo||0),0))}</span></div>` : ''}
     <div class="card"><h3>Per mese</h3>${barre(mesi)}</div>
     <div class="card"><h3>Per categoria</h3>${barre(ord(somma(d=>d.categoria)))}</div>
     <div class="card"><h3>Per fornitore</h3>${barre(ord(somma(d=>d.fornitore||'Sconosciuto')))}</div>`;
@@ -777,6 +798,14 @@ async function collegaSync(){
   await kvSet('sync', SYNC); toast('Collegata ✓ Sincronizzo…'); disegna(); sincronizza(true);
 }
 
+async function rileggiDaControllare(){
+  let n = 0;
+  for (const d of DOCS.filter(x=>x.daControllare && x.letto)){
+    try { const info = analizzaTesto(await testoDaPdf(await d.blob.arrayBuffer()), FORN_EXTRA);
+      Object.assign(d, info, {stato: info.tipo==='bolletta' ? 'da pagare' : info.tipo==='entrata' ? 'incassata' : 'pagata'}); d.nomeFile = nomeFile(d); await salvaDoc(d); n++; } catch(e){}
+  }
+  return n;
+}
 async function sincronizza(manuale){
   if (!SYNC.url || !navigator.onLine && !manuale) return;
   if (syncInCorso){ syncDiNuovo = true; return; }
