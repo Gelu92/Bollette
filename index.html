@@ -623,6 +623,13 @@ function daIgnorare(testo){
   const t = (testo||'').toLowerCase().replace(/\s+/g,' ');
   return IGNORA.parole.some(p => p && t.includes(p.toLowerCase()));
 }
+// toglie i documenti che corrispondono alle parole da ignorare (anche se arrivati da un altro dispositivo)
+async function pulisciIgnorati(){
+  if (!IGNORA.parole.length) return 0;
+  let n = 0;
+  for (const d of DOCS.filter(x => daIgnorare([x.pagatoA, x.fornitore, x.oggetto].join(' ')))){ await elimina(d); n++; }
+  return n;
+}
 async function elimina(d){
   if (d.collegatoA) await collega(d, null);
   if (d.ricevutaId){ const r = DOCS.find(x=>x.id===d.ricevutaId); if (r){ r.collegatoA = null; await salvaDoc(r); } }
@@ -876,6 +883,7 @@ function collegaEventi(){
   ['dragenter','dragover'].forEach(t => document.addEventListener(t, e => { e.preventDefault(); drop.classList.add('sopra'); }));
   ['dragleave','drop'].forEach(t => document.addEventListener(t, e => { e.preventDefault(); if (t==='drop' || !e.relatedTarget) drop.classList.remove('sopra'); }));
   document.addEventListener('drop', e => importa(e.dataTransfer.files));
+  await pulisciIgnorati();
   await disegna();
   aggiornaIndicatore(); sincronizza(false);
   setTimeout(async () => {   // recupero i campi nuovi dei documenti letti prima (una volta sola)
@@ -1023,6 +1031,7 @@ async function sincronizza(manuale){
           SYNC.accountFatti2 = true; await kvSet('sync', SYNC);
         } } catch(e){ console.warn(e); }
     }
+    if (await pulisciIgnorati()) cambiato = true;
     ultimoSync = Date.now();
   } catch(e){
     console.warn(e);
