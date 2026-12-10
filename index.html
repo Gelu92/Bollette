@@ -262,7 +262,7 @@ function analizzaTesto(testoOriginale, fornitoriExtra){
   }
 
   // Importo
-  r.importo = importoDopo(t, r.tipo !== 'bolletta'
+  r.importo = importoDopo(t, (r.tipo !== 'bolletta' && r.tipo !== 'promemoria')
     ? ['importo totale del mandato','importo netto del pagamento','importo pagato','pagamento (?:pos )?di','netto (?:a pagare|in busta|del mese)','importo accreditato','importo (?:del )?bonifico','importo (?:dell\'|della )?operazione','importo pagato','importo addebitato','importo totale','totale (?:delega|pagato|addebitato)','saldo finale','importo','totale']
     : ['totale da pagare','importo da pagare','totale bolletta','totale fattura','totale documento','totale da versare','importo totale','totale a debito','saldo da pagare','importo','totale']);
   if (r.importo == null){
@@ -273,9 +273,11 @@ function analizzaTesto(testoOriginale, fornitoriExtra){
   }
 
   // Date
+  if (r.tipo === 'bolletta' && !/(totale da pagare|importo da pagare|periodo di fatturazione|totale fattura|totale bolletta)/.test(t)
+      && /(promemoria|[eè] in scadenza|in scadenza il|ti ricordiamo|sollecito|scadr[aà]|avviso di scadenza|pagamento imminente|prossima scadenza|ricordati di pagare)/.test(t)) r.tipo = 'promemoria';
   if (r.tipo === 'entrata') r.categoria = 'Entrate';
-  r.scadenza = r.tipo !== 'bolletta' ? null : scadenzaDi(t, ['quando scade\\??','data di scadenza','data scadenza','scadenza(?: (?:pagamento|fattura|bolletta))?','scade il','da pagare entro','pagare entro','entro il']);
-  r.dataDoc = dataDopo(t, r.tipo !== 'bolletta'
+  r.scadenza = (r.tipo !== 'bolletta' && r.tipo !== 'promemoria') ? null : scadenzaDi(t, ['quando scade\\??','data di scadenza','data scadenza','scadenza(?: (?:pagamento|fattura|bolletta))?','scade il','da pagare entro','pagare entro','entro il']);
+  r.dataDoc = dataDopo(t, (r.tipo !== 'bolletta' && r.tipo !== 'promemoria')
     ? ['data (?:di |del )?pagamento','data (?:del )?versamento','data e ora','data (?:di )?accredito','data contabile','data (?:di )?esecuzione','data operazione','data (?:di )?addebito','data (?:del )?pagamento','data valuta','eseguit[oa] il','in data','data']
     : ['data (?:di )?emissione','emess[oa] il','data documento','data fattura','fattura (?:n\\.?|numero)[^0-9]{0,3}[\\w\\/\\-]+ del','del']);
   if (!r.dataDoc){
@@ -333,7 +335,7 @@ async function impronta(buf){ const h = await crypto.subtle.digest('SHA-256', bu
 
 function nomeFile(d){
   const ym = (d.dataDoc || d.scadenza || oggi()).slice(0,7);
-  const tipo = d.tipo === 'pagamento' ? 'Ricevuta' : d.tipo === 'entrata' ? 'Entrata' : 'Bolletta';
+  const tipo = d.tipo === 'pagamento' ? 'Ricevuta' : d.tipo === 'entrata' ? 'Entrata' : d.tipo === 'promemoria' ? 'Promemoria' : 'Bolletta';
   const imp = d.importo != null ? ' ' + numIt(d.importo) + ' EUR' : '';
   let base = pulito(`${ym} ${d.fornitore || 'Sconosciuto'} - ${tipo}${imp}`);
   let nome = base + '.pdf', n = 2;
@@ -381,7 +383,7 @@ async function importa(files, opz={}){
     const d = {
       id: 'd' + Date.now().toString(36) + Math.random().toString(36).slice(2,7),
       hash, nomeOriginale: f.name, blob: new Blob([buf],{type:'application/pdf'}),
-      ...info, stato: info.tipo === 'pagamento' ? 'pagata' : 'da pagare',
+      ...info, stato: info.tipo==='bolletta' ? 'da pagare' : info.tipo==='entrata' ? 'incassata' : info.tipo==='promemoria' ? 'promemoria' : 'pagata', account: f._account || null,
       dataPagamento: null, collegatoA: null, ricevutaId: null, note: '',
       daControllare: true, letto, aggiunto: Date.now(), salvatoIn: null
     };
@@ -428,10 +430,10 @@ function apriScheda(d, inCoda){
   $('#dlgTitolo').textContent = inCoda ? 'Controlla i dati' : 'Modifica';
   $('#dlgConta').textContent = inCoda ? `${coda.indexOf(d.id)+1} di ${coda.length}` : '';
   $('#dlgCorpo').innerHTML = `
-    <p class="nota">📎 ${esc(d.nomeOriginale)} ${d.letto ? '' : '<br><b style="color:var(--rosso)">Non sono riuscito a leggere il testo (forse è una scansione): compila tu i campi.</b>'}</p>
+    <p class="nota">📎 ${esc(d.nomeOriginale)}${d.account ? '<br>📧 Arrivata sull\'account: <b>' + esc(d.account) + '</b>' : ''} ${d.letto ? '' : '<br><b style="color:var(--rosso)">Non sono riuscito a leggere il testo (forse è una scansione): compila tu i campi.</b>'}</p>
     <button class="piccolo" id="sApri">Apri il PDF</button>
     <label>Tipo</label>
-    <select id="sTipo"><option value="bolletta">Bolletta / fattura da pagare</option><option value="pagamento">Ricevuta di pagamento (soldi usciti)</option><option value="entrata">Soldi in entrata (accredito, rimborso…)</option></select>
+    <select id="sTipo"><option value="bolletta">Bolletta / fattura da pagare</option><option value="pagamento">Ricevuta di pagamento (soldi usciti)</option><option value="entrata">Soldi in entrata (accredito, rimborso…)</option><option value="promemoria">Promemoria di pagamento in arrivo</option></select>
     <label>Fornitore</label>
     <input id="sForn" list="listaForn" value="${esc(d.fornitore)}" placeholder="Es. Enel, TIM, Metro…">
     <datalist id="listaForn">${nomiForn.map(n=>`<option value="${esc(n)}">`).join('')}</datalist>
@@ -439,7 +441,7 @@ function apriScheda(d, inCoda){
       <div><label>Categoria</label><select id="sCat">${CATEGORIE.map(c=>`<option ${c===d.categoria?'selected':''}>${c}</option>`).join('')}</select></div>
       <div><label>Importo (€)</label><input id="sImp" inputmode="decimal" value="${d.importo!=null?numIt(d.importo):''}"></div>
       <div><label>Data documento</label><input id="sData" type="date" value="${d.dataDoc||''}"></div>
-      <div class="soloBoll"><label>Scadenza</label><input id="sScad" type="date" value="${d.scadenza||''}"></div>
+      <div class="soloScad"><label>Scadenza</label><input id="sScad" type="date" value="${d.scadenza||''}"></div>
       <div class="soloBoll"><label>Periodo: dal mese</label><input id="sPerDa" type="month" value="${d.periodoDa||''}"></div>
       <div class="soloBoll"><label>al mese</label><input id="sPerA" type="month" value="${d.periodoA||''}"></div>
     </div>
@@ -462,6 +464,7 @@ function apriScheda(d, inCoda){
     </div>`;
   $('#sTipo').value = d.tipo; $('#sStato').value = d.stato;
   const aggiornaTipo = () => { const v = $('#sTipo').value;
+    document.querySelectorAll('.soloScad').forEach(e=>e.style.display=(v==='bolletta'||v==='promemoria')?'':'none');
     document.querySelectorAll('.soloBoll').forEach(e=>e.style.display=v==='bolletta'?'':'none'); document.querySelectorAll('.soloPag').forEach(e=>e.style.display=v==='pagamento'?'':'none'); };
   aggiornaTipo(); $('#sTipo').onchange = aggiornaTipo;
   $('#sForn').onchange = () => { const f = [...FORN_EXTRA.map(f=>[f.nome,0,f.categoria]),...FORNITORI_BASE].find(x=>x[0].toLowerCase()===$('#sForn').value.trim().toLowerCase()); if (f) $('#sCat').value = f[2]; };
@@ -498,6 +501,9 @@ async function confermaScheda(d, senzaModulo){
       const prima = d.stato; d.stato = $('#sStato').value;
       if (d.stato === 'pagata' && prima !== 'pagata' && !d.dataPagamento) d.dataPagamento = oggi();
       if (d.stato === 'da pagare') d.dataPagamento = null;
+    } else if (d.tipo === 'promemoria'){
+      d.stato = 'promemoria'; d.scadenza = $('#sScad').value || null;
+      if (d.collegatoA) await collega(d, null);
     } else if (d.tipo === 'entrata'){
       d.stato = 'incassata'; d.scadenza = null;
       if (d.collegatoA) await collega(d, null);
@@ -619,14 +625,16 @@ async function ripristinaZip(file){
 function scheda(d){
   let chip = '';
   if (d.daControllare) chip += '<span class="chip blu">da controllare</span>';
-  if (d.tipo === 'entrata') chip += '<span class="chip verde">⬇ soldi in entrata</span>';
+  if (d.tipo === 'promemoria'){ const g = d.scadenza ? giorniA(d.scadenza) : null;
+    chip += '<span class="chip arancio">🔔 promemoria' + (g == null ? '' : g < 0 ? ' · scaduto' : g === 0 ? ' · scade oggi' : ' · tra ' + g + ' gg') + '</span>'; }
+  else if (d.tipo === 'entrata') chip += '<span class="chip verde">⬇ soldi in entrata</span>';
   else if (d.tipo === 'pagamento') chip += '<span class="chip verde">ricevuta</span>' + (d.collegatoA ? '' : '<span class="chip">non abbinata</span>');
   else if (d.stato === 'pagata') chip += '<span class="chip verde">pagata' + (d.ricevutaId ? ' · con ricevuta' : '') + '</span>';
   else if (d.scadenza){ const g = giorniA(d.scadenza);
     chip += g < 0 && d.addebitoAuto ? '<span class="chip blu">già addebitata? premi Pagata</span>' : g < 0 ? `<span class="chip rosso">scaduta da ${-g} gg</span>` : g === 0 ? '<span class="chip rosso">scade oggi</span>' : g <= 7 ? `<span class="chip arancio">scade tra ${g} gg</span>` : '<span class="chip">da pagare</span>'; }
   else chip += '<span class="chip">da pagare</span>';
   if (d.addebitoAuto && d.stato !== 'pagata' && !(d.scadenza && giorniA(d.scadenza) < 0)) chip += '<span class="chip blu">addebito automatico</span>';
-  const sotto = d.tipo === 'entrata' ? `${esc(d.categoria)} · ricevuto il ${dataIt(d.dataDoc)}` : d.tipo === 'pagamento' ? `${esc(d.categoria)} · pagato il ${dataIt(d.dataDoc)}` : `${esc(d.categoria)} · ${d.scadenza ? 'scad. ' + dataIt(d.scadenza) : 'del ' + dataIt(d.dataDoc)}`
+  const sotto = (d.account ? `📧 ${esc(d.account.split('@')[0])} · ` : '') + (d.tipo === 'promemoria' ? `${esc(d.categoria)} · scad. ${dataIt(d.scadenza)}` : d.tipo === 'entrata' ? `${esc(d.categoria)} · ricevuto il ${dataIt(d.dataDoc)}` : d.tipo === 'pagamento' ? `${esc(d.categoria)} · pagato il ${dataIt(d.dataDoc)}` : `${esc(d.categoria)} · ${d.scadenza ? 'scad. ' + dataIt(d.scadenza) : 'del ' + dataIt(d.dataDoc)}`)
     + (d.tipo === 'bolletta' && d.periodoDa ? `<br>📅 Periodo: <b style="color:var(--testo)">${periodoTesto(d)}</b>` : '');
   return `<div class="card" data-id="${d.id}">
     <div class="riga"><div class="grande"><div class="forn">${esc(d.fornitore || 'Fornitore sconosciuto')}</div><div class="sotto">${sotto}</div></div><div class="importo">${euro(d.importo)}</div></div>
@@ -644,6 +652,8 @@ function vistaDaPagare(){
   const daCtrl = DOCS.filter(d=>d.daControllare);
   let h = '';
   if (daCtrl.length) h += `<div class="card riga"><div class="grande"><b>${daCtrl.length} documenti da controllare</b><div class="sotto">Verifica fornitore, importo e scadenza</div></div><button class="pieno" id="vaiCtrl">Controlla</button></div>`;
+  const prom = DOCS.filter(d => d.tipo==='promemoria' && d.scadenza && giorniA(d.scadenza) >= -3).sort((a,b)=>a.scadenza.localeCompare(b.scadenza));
+  if (prom.length) h += '<div class="mese">🔔 Promemoria in arrivo</div>' + prom.map(scheda).join('') + '<div class="mese">Bollette da pagare</div>';
   if (!aperte.length) return h + '<div class="vuoto">🎉 Nessuna bolletta da pagare.<br><br>Aggiungi i PDF con il pulsante in alto.</div>';
   const tot = aperte.reduce((s,d)=>s+(d.importo||0),0);
   h += `<div class="totale"><span>Totale da pagare (${aperte.length})</span><span>${euro(tot)}</span></div>`;
@@ -660,7 +670,7 @@ function vistaArchivio(){
     <input id="fQ" placeholder="🔍 Cerca fornitore, importo…" value="${esc(filtri.q)}" style="min-width:100%">
     <select id="fAnno"><option value="">Tutti gli anni</option>${anni.map(a=>`<option ${a===filtri.anno?'selected':''}>${a}</option>`).join('')}</select>
     <select id="fCat"><option value="">Tutte le categorie</option>${CATEGORIE.map(c=>`<option ${c===filtri.cat?'selected':''}>${c}</option>`).join('')}</select>
-    <select id="fTipo"><option value="">Bollette e ricevute</option><option value="bolletta" ${filtri.tipo==='bolletta'?'selected':''}>Solo bollette</option><option value="pagamento" ${filtri.tipo==='pagamento'?'selected':''}>Solo ricevute</option><option value="entrata" ${filtri.tipo==='entrata'?'selected':''}>Solo entrate</option></select>
+    <select id="fTipo"><option value="">Bollette e ricevute</option><option value="bolletta" ${filtri.tipo==='bolletta'?'selected':''}>Solo bollette</option><option value="pagamento" ${filtri.tipo==='pagamento'?'selected':''}>Solo ricevute</option><option value="entrata" ${filtri.tipo==='entrata'?'selected':''}>Solo entrate</option><option value="promemoria" ${filtri.tipo==='promemoria'?'selected':''}>Solo promemoria</option></select>
   </div>`;
   if (!lista.length) return h + '<div class="vuoto">Nessun documento.</div>';
   let mese = '';
@@ -836,7 +846,7 @@ async function rileggiDaControllare(){
   let n = 0;
   for (const d of DOCS.filter(x=>x.daControllare && x.letto)){
     try { const info = analizzaTesto(await testoDaPdf(await d.blob.arrayBuffer()), FORN_EXTRA);
-      Object.assign(d, info, {stato: info.tipo==='bolletta' ? 'da pagare' : info.tipo==='entrata' ? 'incassata' : 'pagata'}); d.nomeFile = nomeFile(d); await salvaDoc(d); n++; } catch(e){}
+      Object.assign(d, info, {stato: info.tipo==='bolletta' ? 'da pagare' : info.tipo==='entrata' ? 'incassata' : info.tipo==='promemoria' ? 'promemoria' : 'pagata'}); d.nomeFile = nomeFile(d); await salvaDoc(d); n++; } catch(e){}
   }
   return n;
 }
@@ -898,11 +908,16 @@ async function sincronizza(manuale){
       const files = [];
       const presi = [];
       for (const a of arrivi){
-        try { const p = await chiama('prendiArrivo', {fileId:a.fileId}); files.push(new File([b64ABlob(p.b64)], p.nome || a.nome, {type:'application/pdf'})); presi.push(a); }
+        try { const p = await chiama('prendiArrivo', {fileId:a.fileId}); const fl = new File([b64ABlob(p.b64)], p.nome || a.nome, {type:'application/pdf'}); fl._account = p.account || null; files.push(fl); presi.push(a); }
         catch(e){ console.warn('Salto', a.nome, e.message); }
       }
       await importa(files, {dalleEmail:true, silenzioso:true});
       for (const a of presi) await chiama('segnaImportato', {fileId:a.fileId});
+    }
+    if (!SYNC.accountFatti && DOCS.some(d => !d.account)){
+      try { const pr = await chiama('proprietari'); const mappa = {}; for (const x of pr.lista) if (x.account) mappa[x.nome] = x.account;
+        for (const d of DOCS) if (!d.account && mappa[d.nomeOriginale]){ d.account = mappa[d.nomeOriginale]; await salvaDoc(d); }
+        SYNC.accountFatti = true; await kvSet('sync', SYNC); } catch(e){ console.warn(e); }
     }
     ultimoSync = Date.now();
   } catch(e){
