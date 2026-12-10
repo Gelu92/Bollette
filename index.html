@@ -176,7 +176,7 @@ function scadenzaDi(testo, chiavi){
     const re = new RegExp('(?:' + k + ')[^0-9]{0,35}?(?:' + DATA + ')','gi');
     let m;
     while ((m = re.exec(testo))){
-      if (/contratt|condizion|decorrenza|offert/i.test(testo.slice(Math.max(0, m.index - 30), m.index) + m[0])) continue;
+      if (/contratt|condizion|decorrenza|offert|disagio|bonus/i.test(testo.slice(Math.max(0, m.index - 30), m.index) + m[0])) continue;
       const d = isoDaMatch(m,0);
       if (d && (!best || m.index < best.i)) best = {i:m.index, d};
     }
@@ -271,7 +271,7 @@ function analizzaTesto(testoOriginale, fornitoriExtra){
 
   // Date
   if (r.tipo === 'entrata') r.categoria = 'Entrate';
-  r.scadenza = r.tipo !== 'bolletta' ? null : scadenzaDi(t, ['data di scadenza','data scadenza','scadenza(?: (?:pagamento|fattura|bolletta))?','scade il','da pagare entro','pagare entro','entro il']);
+  r.scadenza = r.tipo !== 'bolletta' ? null : scadenzaDi(t, ['quando scade\\??','data di scadenza','data scadenza','scadenza(?: (?:pagamento|fattura|bolletta))?','scade il','da pagare entro','pagare entro','entro il']);
   r.dataDoc = dataDopo(t, r.tipo !== 'bolletta'
     ? ['data (?:del )?versamento','data e ora','data (?:di )?accredito','data contabile','data (?:di )?esecuzione','data operazione','data (?:di )?addebito','data (?:del )?pagamento','data valuta','eseguit[oa] il','in data','data']
     : ['data (?:di )?emissione','emess[oa] il','data documento','data fattura','fattura (?:n\\.?|numero)[^0-9]{0,3}[\\w\\/\\-]+ del','del']);
