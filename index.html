@@ -79,8 +79,10 @@ h3{margin:4px 0 8px}
   <div id="banner"></div>
   <div id="drop">
     <button class="pieno" id="btnImporta">＋ Aggiungi PDF</button>
-    <input type="file" id="fileInput" accept="application/pdf,.pdf" multiple hidden>
-    <p>Puoi selezionarne tanti insieme, o trascinarli qui. I doppioni vengono saltati da soli.</p>
+    <button class="pieno" id="btnFoto">📷 Foto di un foglio</button>
+    <input type="file" id="fileInput" accept="application/pdf,.pdf,image/*" multiple hidden>
+    <input type="file" id="fotoInput" accept="image/*" capture="environment" hidden>
+    <p>Puoi selezionarne tanti insieme, o trascinarli qui. Per le bollette e ricevute di carta usa la foto. I doppioni vengono saltati da soli.</p>
   </div>
   <nav>
     <button data-v="dapagare" class="on">Da pagare</button>
@@ -455,20 +457,49 @@ async function testoDaPdf(buf){
   return testo;
 }
 
+// ---------- Foto di un foglio di carta → PDF + lettura del testo ----------
+function caricaScript(src){ return new Promise((ok, ko) => { if (document.querySelector(`script[src="${src}"]`)) return ok(); const s = document.createElement('script'); s.src = src; s.onload = ok; s.onerror = () => ko(new Error('serve internet')); document.head.appendChild(s); }); }
+async function fotoInPdf(file){
+  await caricaScript('https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js');
+  await caricaScript('https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js');
+  // rimpicciolisco la foto (massimo 1800 px) e la raddrizzo
+  const bmp = await createImageBitmap(file, {imageOrientation:'from-image'});
+  const k = Math.min(1, 1800 / Math.max(bmp.width, bmp.height));
+  const c = document.createElement('canvas'); c.width = Math.round(bmp.width*k); c.height = Math.round(bmp.height*k);
+  c.getContext('2d').drawImage(bmp, 0, 0, c.width, c.height);
+  const jpg = c.toDataURL('image/jpeg', 0.85);
+  // leggo il testo (italiano)
+  const w = await Tesseract.createWorker('ita');
+  const { data } = await w.recognize(c); await w.terminate();
+  // PDF con la foto a tutta pagina A4
+  const pdf = new jspdf.jsPDF({unit:'mm', format:'a4', orientation: c.width > c.height ? 'landscape' : 'portrait'});
+  const W = pdf.internal.pageSize.getWidth(), H = pdf.internal.pageSize.getHeight(), r = Math.min(W / c.width, H / c.height);
+  pdf.addImage(jpg, 'JPEG', (W - c.width*r)/2, (H - c.height*r)/2, c.width*r, c.height*r);
+  const ora = new Date(), p = n => String(n).padStart(2,'0');
+  const nome = `Foto ${ora.getFullYear()}-${p(ora.getMonth()+1)}-${p(ora.getDate())} ${p(ora.getHours())}${p(ora.getMinutes())}${p(ora.getSeconds())}.pdf`;
+  return { file: new File([pdf.output('blob')], nome, {type:'application/pdf'}), testo: data.text || '' };
+}
+
 // ---------- Importazione ----------
 let coda = [];
 async function importa(files, opz={}){
-  files = [...files].filter(f => f.type === 'application/pdf' || /\.pdf$/i.test(f.name));
+  const eFoto = f => /^image\//.test(f.type) || /\.(jpe?g|png|heic|webp)$/i.test(f.name);
+  files = [...files].filter(f => f.type === 'application/pdf' || /\.pdf$/i.test(f.name) || eFoto(f));
   if (!files.length){ if (!opz.silenzioso) toast('Nessun PDF trovato'); return []; }
-  toast(`Leggo ${files.length} PDF…`, 60000);
+  toast(files.some(eFoto) ? 'Leggo la foto… (la prima volta ci mette un po\')' : `Leggo ${files.length} PDF…`, 120000);
   let doppi = 0, nuovi = [], ignorati = 0, aggiornati = 0;
-  for (const f of files){
+  for (let f of files){
+    let testoFoto = null;
+    if (eFoto(f)){
+      try { const r = await fotoInPdf(f); testoFoto = r.testo; f = r.file; }
+      catch(e){ console.warn(e); toast('Non sono riuscito a leggere la foto: ' + e.message, 6000); continue; }
+    }
     const buf = await f.arrayBuffer();
     const hash = await impronta(buf);
     if (DOCS.some(d => d.hash === hash) || nuovi.some(d => d.hash === hash)){ doppi++; continue; }
     let info = {}, letto = true;
     let testo = '';
-    try { testo = await testoDaPdf(buf); info = completaInfo(analizzaTesto(testo, FORN_EXTRA), testo, f.name); }
+    try { testo = testoFoto ?? await testoDaPdf(buf); if (testoFoto != null && testoFoto.trim().length < 20) letto = false; info = completaInfo(analizzaTesto(testo, FORN_EXTRA), testo, f.name); }
     catch(e){ letto = false; console.warn(e); info = completaInfo(analizzaTesto('', FORN_EXTRA), '', f.name); }
     if (daIgnorare(testo)){ ignorati++; continue; }
     const d = {
@@ -532,6 +563,9 @@ function abbinamento(p){
   if (p.importo == null) return null;
   const t1 = new Date((p.dataDoc||oggi())+'T12:00');
   const dist = b => Math.abs(new Date((b.scadenza||b.dataDoc||oggi())+'T12:00') - t1) / 86400000;
+  const prom = DOCS.filter(b => b.tipo==='promemoria' && !b.ricevutaId && b.stato!=='pagata' && b.importo != null && Math.abs(b.importo - p.importo) < 0.02
+      && b.fornitore && b.fornitore===p.fornitore && b.scadenza && dist(b) <= 10).sort((a,b) => dist(a) - dist(b));
+  if (prom.length) return prom[0];
   const cand = DOCS.filter(b => b.tipo==='bolletta' && !b.ricevutaId && b.id!==p.id && b.importo != null && Math.abs(b.importo - p.importo) < 0.02
       && (b.stato==='da pagare' || !b.dataPagamento || Math.abs(new Date(b.dataPagamento+'T12:00') - t1) < 15*86400000)
       && dist(b) <= 45 && (!p.fornitore || !b.fornitore || b.fornitore===p.fornitore || p.fornitore==='Poste Italiane' || p.fornitore==='PayPal'));
@@ -667,7 +701,7 @@ async function confermaScheda(d, senzaModulo){
 async function collega(ricevuta, idBolletta){
   if (ricevuta.collegatoA && ricevuta.collegatoA !== idBolletta){
     const vecchia = DOCS.find(x=>x.id===ricevuta.collegatoA);
-    if (vecchia){ vecchia.ricevutaId = null; vecchia.stato = 'da pagare'; vecchia.dataPagamento = null; await salvaDoc(vecchia); }
+    if (vecchia){ vecchia.ricevutaId = null; vecchia.stato = vecchia.tipo === 'promemoria' ? 'promemoria' : 'da pagare'; vecchia.dataPagamento = null; await salvaDoc(vecchia); }
   }
   ricevuta.collegatoA = idBolletta;
   if (idBolletta){
@@ -694,6 +728,9 @@ async function elimina(d){
   if (SYNC.url){ CANCELLATI.push({id:d.id, agg:Date.now(), cancellato:true}); await kvSet('cancellati', CANCELLATI); programmaSync(); }
 }
 
+async function segnaContanti(d){
+  d.stato = 'pagata'; d.dataPagamento = oggi(); d.pagatoCon = 'Contanti'; d.daControllare = false; await salvaDoc(d); disegna(); toast('Segnata come pagata in contanti ✓');
+}
 async function segnaPagata(d){
   const r = ricevutaPer(d);
   if (r){ await collega(r, d.id); disegna(); toast(`Pagata ✓ e abbinata alla ricevuta del ${dataIt(r.dataDoc)}`, 5000); return; }
@@ -793,7 +830,7 @@ function scheda(d){
     <div style="margin-top:6px">${chip}</div>
     <div class="azioni">
       <button class="piccolo" data-a="apri">Apri PDF</button>
-      ${d.tipo==='bolletta' && d.stato==='da pagare' ? '<button class="piccolo pieno" data-a="pagata">Pagata ✓</button>' : ''}
+      ${(d.tipo==='bolletta' || d.tipo==='promemoria') && d.stato!=='pagata' ? '<button class="piccolo pieno" data-a="pagata">Pagata ✓</button><button class="piccolo" data-a="contanti">💶 Contanti</button>' : ''}
       <button class="piccolo" data-a="modifica">Modifica</button>
       ${!puoCartella ? '<button class="piccolo" data-a="scarica">Scarica</button>' : ''}
     </div></div>`;
@@ -804,7 +841,7 @@ function vistaDaPagare(){
   const daCtrl = DOCS.filter(d=>d.daControllare);
   let h = '';
   if (daCtrl.length) h += `<div class="card riga"><div class="grande"><b>${daCtrl.length} documenti da controllare</b><div class="sotto">Verifica fornitore, importo e scadenza</div></div><button class="pieno" id="vaiCtrl">Controlla</button></div>`;
-  const prom = DOCS.filter(d => d.tipo==='promemoria' && d.scadenza && giorniA(d.scadenza) >= -3).sort((a,b)=>a.scadenza.localeCompare(b.scadenza));
+  const prom = DOCS.filter(d => d.tipo==='promemoria' && d.stato!=='pagata' && d.scadenza && giorniA(d.scadenza) >= -3).sort((a,b)=>a.scadenza.localeCompare(b.scadenza));
   if (prom.length) h += '<div class="mese">🔔 Promemoria in arrivo</div>' + prom.map(scheda).join('') + '<div class="mese">Bollette da pagare</div>';
   if (!aperte.length) return h + '<div class="vuoto">🎉 Nessuna bolletta da pagare.<br><br>Aggiungi i PDF con il pulsante in alto.</div>';
   const tot = aperte.reduce((s,d)=>s+(d.importo||0),0);
@@ -816,6 +853,7 @@ function meseDi(d){ return ((d.tipo==='bolletta' || d.tipo==='promemoria') ? (d.
 function rigaArch(d){
   const r = d.ricevutaId ? DOCS.find(x=>x.id===d.ricevutaId) : null;
   const ctrl = d.daControllare ? ' <span class="chip blu">da controllare</span>' : '';
+
   let su = '', giu = '', imp = euro(d.importo), cl = '';
   if (d.tipo === 'bolletta'){
     su = `📄 Bolletta${d.periodoDa ? ' ' + periodoTesto(d) : ''}${d.scadenza ? ' · scad. ' + dataIt(d.scadenza) : ''}`;
@@ -824,17 +862,18 @@ function rigaArch(d){
     else giu = '<span class="attesa">⏳ Da pagare</span>';
   } else if (d.tipo === 'promemoria'){
     su = `🔔 Promemoria${d.pagatoA ? ' · ' + esc(d.pagatoA) : ''}${d.scadenza ? ' · addebito ' + dataIt(d.scadenza) : ''}`;
+    if (d.stato === 'pagata') giu = `<span class="ok">✅ Pagato il ${dataIt(r ? r.dataDoc : d.dataPagamento)}${r ? ' · <a href="#" data-pdf="' + r.id + '">ricevuta</a>' : d.pagatoCon ? ' · ' + esc(d.pagatoCon) : ''}</span>`;
   } else if (d.tipo === 'entrata'){
     su = `⬇️ ${esc(d.oggetto || 'Entrata')} · ${dataIt(d.dataDoc)}`; imp = '+' + euro(d.importo); cl = ' style="color:var(--verde)"';
   } else {
     const b = d.collegatoA ? DOCS.find(x=>x.id===d.collegatoA) : null;
     su = `💳 Pagamento ${dataIt(d.dataDoc)}${d.pagatoA ? ' · ' + esc(d.pagatoA) : ''}${d.pagatoCon ? ' · ' + esc(d.pagatoCon) : ''}`;
-    if (b) giu = `<span class="ok">🔗 Paga la bolletta ${b.fornitore ? esc(b.fornitore) + ' ' : ''}con scad. ${dataIt(b.scadenza)}</span>`;
+    if (b) giu = `<span class="ok">🔗 Paga ${b.tipo === 'promemoria' ? 'il promemoria' : 'la bolletta'} ${b.fornitore ? esc(b.fornitore) + ' ' : ''}con scad. ${dataIt(b.scadenza)}</span>`;
   }
   return `<div class="rigaDoc" data-doc="${d.id}"><div class="rd1"><span>${su}${ctrl}</span><b${cl}>${imp}</b></div>${giu ? '<div class="rd2">' + giu + '</div>' : ''}</div>`;
 }
 function gruppoFornitore(nome, docs, titolo){
-  const visti = new Set(docs.filter(d=>d.tipo==='bolletta' && d.ricevutaId).map(d=>d.ricevutaId));
+  const visti = new Set(docs.filter(d=>d.ricevutaId).map(d=>d.ricevutaId));
   const righe = docs.filter(d => !visti.has(d.id)).sort((a,b)=>(meseDi(b)+(b.dataDoc||'')).localeCompare(meseDi(a)+(a.dataDoc||'')));
   const cat = (docs.find(d=>d.categoria) || {}).categoria || '';
   return `<div class="card gruppo"><div class="riga"><b>${esc(titolo || nome)}</b><span class="sotto">${esc(cat)}</span></div>${righe.map(rigaArch).join('')}</div>`;
@@ -872,7 +911,7 @@ function vistaArchivio(){
       if (aperto){
         const perM = {}; for (const d of docs){ const m = meseDi(casa(d)) || ''; (perM[m] = perM[m] || []).push(d); }
         for (const m of Object.keys(perM).sort().reverse()){
-          const vis = new Set(perM[m].filter(d=>d.tipo==='bolletta' && d.ricevutaId).map(d=>d.ricevutaId));
+          const vis = new Set(perM[m].filter(d=>d.ricevutaId).map(d=>d.ricevutaId));
           h += `<div class="mese" style="margin-top:10px">${m ? nomeMese(m) : 'Senza data'}</div>` + perM[m].filter(d=>!vis.has(d.id)).map(rigaArch).join('');
         }
       }
@@ -966,7 +1005,7 @@ async function disegna(){
 function collegaEventi(){
   document.querySelectorAll('.card[data-id] button').forEach(b => b.onclick = () => {
     const d = DOCS.find(x=>x.id===b.closest('.card').dataset.id);
-    ({apri:()=>apriPDF(d), pagata:()=>segnaPagata(d), modifica:()=>apriScheda(d,false), scarica:()=>scarica(d.blob, d.nomeFile)})[b.dataset.a]();
+    ({apri:()=>apriPDF(d), pagata:()=>segnaPagata(d), contanti:()=>segnaContanti(d), modifica:()=>apriScheda(d,false), scarica:()=>scarica(d.blob, d.nomeFile)})[b.dataset.a]();
   });
   const on = (id, ev, fn) => { const e = $(id); if (e) e[ev] = fn; };
   document.querySelectorAll('[data-modo]').forEach(b => b.onclick = () => { filtri.modo = b.dataset.modo; disegna(); });
@@ -1004,6 +1043,8 @@ function collegaEventi(){
   document.querySelectorAll('nav button').forEach(b => b.onclick = () => { vista = b.dataset.v; disegna(); });
   $('#btnImporta').onclick = () => $('#fileInput').click();
   $('#fileInput').onchange = e => { importa(e.target.files); e.target.value = ''; };
+  $('#btnFoto').onclick = () => $('#fotoInput').click();
+  $('#fotoInput').onchange = e => { importa(e.target.files, {foto:true}); e.target.value = ''; };
   const drop = $('#drop');
   ['dragenter','dragover'].forEach(t => document.addEventListener(t, e => { e.preventDefault(); drop.classList.add('sopra'); }));
   ['dragleave','drop'].forEach(t => document.addEventListener(t, e => { e.preventDefault(); if (t==='drop' || !e.relatedTarget) drop.classList.remove('sopra'); }));
