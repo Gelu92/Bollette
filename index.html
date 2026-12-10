@@ -139,6 +139,10 @@ const FORNITORI_BASE = [
  ['INPS',['inps','istituto nazionale della previdenza'],'Entrate'],
  ['Cofidis',['cofidis'],'Banca'],
  ['Sella Personal Credit',['sella personal credit'],'Banca'],
+ ['PlayStation',['playstation'],'Abbonamenti'],
+ ['Klarna',['klarna'],'Rate e finanziamenti'],
+ ['Scalapay',['scalapay'],'Rate e finanziamenti'],
+ ['Wise',['wise'],'Banca'],
 ];
 const BANCHE = [
  ['Intesa Sanpaolo',['intesa sanpaolo']],['UniCredit',['unicredit']],['BPER',['bper banca','bper']],
@@ -216,7 +220,8 @@ function periodoDi(t){
   return null;
 }
 function analizzaTesto(testoOriginale, fornitoriExtra){
-  const t = (testoOriginale||'').toLowerCase().replace(/ /g,' ').replace(/[ \t]+/g,' ');
+  const t = (testoOriginale||'').toLowerCase().replace(/ /g,' ').replace(/[ \t]+/g,' ')
+    .replace(/\b(20\d\d)-(\d\d)-(\d\d)\b/g, '$3/$2/$1');   // date tipo 2026-11-16
   const r = {fornitore:'', categoria:'Altro', tipo:'bolletta', importo:null, dataDoc:null, scadenza:null, addebitoAuto:false, periodoDa:null, periodoA:null, numero:null};
   if (!t.trim()) return r;
 
@@ -274,9 +279,19 @@ function analizzaTesto(testoOriginale, fornitoriExtra){
 
   // Date
   if (r.tipo === 'bolletta' && !/(totale da pagare|importo da pagare|periodo di fatturazione|totale fattura|totale bolletta)/.test(t)
+      && !/(ricevuta|rendiconto|estratto conto|storno)/.test(t.slice(0, 400))
       && /(promemoria|[eè] in scadenza|in scadenza il|ti ricordiamo|sollecito|scadr[aà]|avviso di scadenza|pagamento imminente|prossima scadenza|ricordati di pagare)/.test(t)) r.tipo = 'promemoria';
+  // Avviso di un addebito che deve ancora avvenire (es. rate Klarna, rinnovi): è un promemoria
+  const prom2 = /(prossimo pagamento|pagamento programmato|sta per arrivare|saranno addebitat|sar[aà] addebitat|verr(?:anno|[aà]) addebitat|addebiteremo|ti addebiteremo|rinnovo automatico il|prossimo addebito|prossima rata)/;
+  const inizio = t.slice(0, 400);   // conta l'oggetto/titolo, non le note in fondo
+  if (r.tipo !== 'entrata' && !daPagare && prom2.test(inizio) && !/(ricevuta|rendiconto|estratto conto|abbiamo ricevuto|pagamento ricevuto|grazie per (il|aver)|ultimo pagamento|pagamento (eseguito|effettuato|riuscito|completato))/.test(inizio)) {
+    r.tipo = 'promemoria';
+    const mi = new RegExp(NUM + '\\s?(?:€|eur|euro)\\s+(?:saranno|sar[aà]|verranno|verr[aà])\\s+addebitat','i').exec(t)
+            || new RegExp('(?:prossim[oa] (?:pagamento|rata|addebito)|importo della rata|rata di)[^0-9\\-]{0,40}?' + NUM,'i').exec(t);
+    if (mi) r.importo = aNumero(mi[1]);
+  }
   if (r.tipo === 'entrata') r.categoria = 'Entrate';
-  r.scadenza = (r.tipo !== 'bolletta' && r.tipo !== 'promemoria') ? null : scadenzaDi(t, ['quando scade\\??','data di scadenza','data scadenza','scadenza(?: (?:pagamento|fattura|bolletta))?','scade il','da pagare entro','pagare entro','entro il']);
+  r.scadenza = (r.tipo !== 'bolletta' && r.tipo !== 'promemoria') ? null : scadenzaDi(t, ['addebitat[ie][^.]{0,40}? il','addebiteremo[^.]{0,40}? il','prossim[oa] (?:pagamento|rata|addebito)[^0-9]{0,15}(?:\\d[\\d.,]*\\s*(?:€|eur)?\\s*)?(?:il|in data)','riscuotere[^.]{0,60}? il','tenteremo[^.]{0,60}? il','quando scade\\??','data di scadenza','data scadenza','scadenza(?: (?:pagamento|fattura|bolletta))?','scade il','da pagare entro','pagare entro','entro il']);
   r.dataDoc = dataDopo(t, (r.tipo !== 'bolletta' && r.tipo !== 'promemoria')
     ? ['data (?:di |del )?pagamento','data (?:del )?versamento','data e ora','data (?:di )?accredito','data contabile','data (?:di )?esecuzione','data operazione','data (?:di )?addebito','data (?:del )?pagamento','data valuta','eseguit[oa] il','in data','data']
     : ['data (?:di )?emissione','emess[oa] il','data documento','data fattura','fattura (?:n\\.?|numero)[^0-9]{0,3}[\\w\\/\\-]+ del','del']);
