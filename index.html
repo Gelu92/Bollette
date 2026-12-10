@@ -896,9 +896,13 @@ async function sincronizza(manuale){
     const arrivi = st0.inArrivo || [];
     if (arrivi.length){
       const files = [];
-      for (const a of arrivi){ const p = await chiama('prendiArrivo', {fileId:a.fileId}); files.push(new File([b64ABlob(p.b64)], p.nome || a.nome, {type:'application/pdf'})); }
+      const presi = [];
+      for (const a of arrivi){
+        try { const p = await chiama('prendiArrivo', {fileId:a.fileId}); files.push(new File([b64ABlob(p.b64)], p.nome || a.nome, {type:'application/pdf'})); presi.push(a); }
+        catch(e){ console.warn('Salto', a.nome, e.message); }
+      }
       await importa(files, {dalleEmail:true, silenzioso:true});
-      for (const a of arrivi) await chiama('segnaImportato', {fileId:a.fileId});
+      for (const a of presi) await chiama('segnaImportato', {fileId:a.fileId});
     }
     ultimoSync = Date.now();
   } catch(e){
