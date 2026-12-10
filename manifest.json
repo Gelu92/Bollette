@@ -1,0 +1,30 @@
+{
+  "id": "gelu-inc-bollette",
+  "name": "Bollette e Pagamenti",
+  "short_name": "Bollette",
+  "description": "Archivia bollette e ricevute PDF, legge importi e scadenze, ti dice cosa resta da pagare.",
+  "lang": "it",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#f4f1ea",
+  "theme_color": "#1f6f5c",
+  "icons": [
+    {"src": "icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any"},
+    {"src": "icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any"},
+    {"src": "icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable"}
+  ],
+  "share_target": {
+    "action": "./condividi",
+    "method": "POST",
+    "enctype": "multipart/form-data",
+    "params": {
+      "title": "title",
+      "text": "text",
+      "files": [{"name": "pdf", "accept": ["application/pdf", ".pdf"]}]
+    }
+  },
+  "file_handlers": [
+    {"action": "./", "accept": {"application/pdf": [".pdf"]}}
+  ]
+}
