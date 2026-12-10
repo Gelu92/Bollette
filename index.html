@@ -364,7 +364,7 @@ function completaInfo(info, testo, nome){
 /*PARSER-END*/
 
 // ---------- Archivio locale (IndexedDB) ----------
-let DB, DOCS = [], FORN_EXTRA = [], vista = 'dapagare', filtri = {q:'', anno:'', cat:'', tipo:''};
+let DB, DOCS = [], FORN_EXTRA = [], IGNORA = {parole:[], agg:0}, vista = 'dapagare', filtri = {q:'', anno:'', cat:'', tipo:''};
 const req = r => new Promise((ok,ko)=>{r.onsuccess=()=>ok(r.result); r.onerror=()=>ko(r.error)});
 function apriDB(){
   return new Promise((ok,ko)=>{
@@ -442,14 +442,16 @@ async function importa(files, opz={}){
   files = [...files].filter(f => f.type === 'application/pdf' || /\.pdf$/i.test(f.name));
   if (!files.length){ if (!opz.silenzioso) toast('Nessun PDF trovato'); return []; }
   toast(`Leggo ${files.length} PDF…`, 60000);
-  let doppi = 0, nuovi = [];
+  let doppi = 0, nuovi = [], ignorati = 0;
   for (const f of files){
     const buf = await f.arrayBuffer();
     const hash = await impronta(buf);
     if (DOCS.some(d => d.hash === hash) || nuovi.some(d => d.hash === hash)){ doppi++; continue; }
     let info = {}, letto = true;
-    try { const testo = await testoDaPdf(buf); info = completaInfo(analizzaTesto(testo, FORN_EXTRA), testo, f.name); }
+    let testo = '';
+    try { testo = await testoDaPdf(buf); info = completaInfo(analizzaTesto(testo, FORN_EXTRA), testo, f.name); }
     catch(e){ letto = false; console.warn(e); info = completaInfo(analizzaTesto('', FORN_EXTRA), '', f.name); }
+    if (daIgnorare(testo)){ ignorati++; continue; }
     const d = {
       id: 'd' + Date.now().toString(36) + Math.random().toString(36).slice(2,7),
       hash, nomeOriginale: f.name, blob: new Blob([buf],{type:'application/pdf'}),
@@ -463,7 +465,7 @@ async function importa(files, opz={}){
     d.nomeFile = nomeFile(d);
     await salvaDoc(d); DOCS.push(d); nuovi.push(d);
   }
-  toast(`${nuovi.length} nuovi` + (doppi ? `, ${doppi} già presenti (saltati)` : ''));
+  toast(`${nuovi.length} nuovi` + (doppi ? `, ${doppi} già presenti (saltati)` : '') + (ignorati ? `, ${ignorati} ignorati` : ''));
   disegna();
   if (opz.dalleEmail){ if (nuovi.length) toast(`📧 ${nuovi.length} nuov${nuovi.length>1?'i documenti':'o documento'} dalle email: da controllare`, 5000); return nuovi; }
   coda = nuovi.map(d => d.id);
@@ -617,6 +619,10 @@ async function collega(ricevuta, idBolletta){
   }
 }
 
+function daIgnorare(testo){
+  const t = (testo||'').toLowerCase().replace(/\s+/g,' ');
+  return IGNORA.parole.some(p => p && t.includes(p.toLowerCase()));
+}
 async function elimina(d){
   if (d.collegatoA) await collega(d, null);
   if (d.ricevutaId){ const r = DOCS.find(x=>x.id===d.ricevutaId); if (r){ r.collegatoA = null; await salvaDoc(r); } }
@@ -807,6 +813,11 @@ async function vistaImpostazioni(){
     <p class="nota">Quando scrivi un fornitore nuovo l'app lo impara e la prossima volta lo riconosce da sola.</p>
     ${FORN_EXTRA.length ? FORN_EXTRA.map((f,i)=>`<div class="riga" style="margin:6px 0"><span class="grande">${esc(f.nome)} <span class="sotto">· ${esc(f.categoria)}</span></span><button class="piccolo rosso" data-togli="${i}">Togli</button></div>`).join('') : '<p class="nota">Ancora nessuno.</p>'}
   </div>
+  <div class="card"><h3>🚫 Documenti da non importare</h3>
+    <p class="nota">Se il testo di un PDF contiene una di queste parole, l'app lo salta (es. i pagamenti fatti dove lavori). Vale anche sull'altro dispositivo.</p>
+    ${IGNORA.parole.length ? IGNORA.parole.map((p,i)=>`<div class="riga" style="margin:6px 0"><span class="grande">${esc(p)}</span><button class="piccolo rosso" data-ign="${i}">Togli</button></div>`).join('') : '<p class="nota">Nessuna.</p>'}
+    <div class="azioni"><input id="iIgn" placeholder="Es. nome di un negozio" style="flex:1"><button class="pieno" id="iIgnAgg">Aggiungi</button></div>
+  </div>
   <div class="card"><h3>ℹ️ Spazio</h3><p class="nota">${DOCS.length} documenti salvati nell'app${usato ? ' · ' + usato : ''}.</p></div>`;
 }
 
@@ -844,6 +855,8 @@ function collegaEventi(){
   on('#iEsporta','onclick',esportaZip);
   on('#iRipristina','onclick',()=>$('#iZip').click());
   on('#iZip','onchange',e=>{ if (e.target.files[0]) ripristinaZip(e.target.files[0]); });
+  document.querySelectorAll('[data-ign]').forEach(b => b.onclick = async () => { IGNORA.parole.splice(+b.dataset.ign,1); IGNORA.agg = Date.now(); await kvSet('ignora', IGNORA); programmaSync(); disegna(); });
+  on('#iIgnAgg','onclick', async () => { const p = $('#iIgn').value.trim().toLowerCase(); if (!p) return; if (!IGNORA.parole.includes(p)) IGNORA.parole.push(p); IGNORA.agg = Date.now(); await kvSet('ignora', IGNORA); programmaSync(); disegna(); toast('Aggiunta ✓'); });
   document.querySelectorAll('[data-togli]').forEach(b => b.onclick = async () => { FORN_EXTRA.splice(+b.dataset.togli,1); await kvSet('fornitori',FORN_EXTRA); disegna(); });
 }
 
@@ -852,6 +865,7 @@ function collegaEventi(){
   DB = await apriDB();
   DOCS = await req(st('docs').getAll());
   FORN_EXTRA = (await kvGet('fornitori')) || [];
+  IGNORA = (await kvGet('ignora')) || {parole:[], agg:0};
   SYNC = (await kvGet('sync')) || {};
   CANCELLATI = (await kvGet('cancellati')) || [];
   if (navigator.storage?.persist) navigator.storage.persist().catch(()=>{});
@@ -948,6 +962,7 @@ async function sincronizza(manuale){
     // 1) fornitori imparati sull'altro dispositivo
     for (const f of st0.fornitori || []) if (!FORN_EXTRA.some(y=>y.nome.toLowerCase()===f.nome.toLowerCase())){ FORN_EXTRA.push(f); cambiato = true; }
     if (cambiato) await kvSet('fornitori', FORN_EXTRA);
+    if (st0.ignora && (st0.ignora.agg||0) > (IGNORA.agg||0)){ IGNORA = st0.ignora; await kvSet('ignora', IGNORA); }
 
     // 2) prendo quello che è cambiato sull'altro dispositivo
     const lapidi = new Set(CANCELLATI.map(c=>c.id));
@@ -978,8 +993,9 @@ async function sincronizza(manuale){
     // 4) mando quello che è cambiato qui
     const daMandare = DOCS.filter(d => !server[d.id] || (d.agg||0) > (server[d.id].agg||0) || server[d.id].cancellato).map(datiDi);
     const lapidiDaMandare = CANCELLATI.slice();
-    if (daMandare.length || lapidiDaMandare.length || FORN_EXTRA.length > (st0.fornitori||[]).length)
-      await chiama('invia', {docs:[...daMandare, ...lapidiDaMandare], fornitori:FORN_EXTRA});
+    const mandaIgnora = (IGNORA.agg||0) > ((st0.ignora||{}).agg||0);
+    if (daMandare.length || lapidiDaMandare.length || mandaIgnora || FORN_EXTRA.length > (st0.fornitori||[]).length)
+      await chiama('invia', {docs:[...daMandare, ...lapidiDaMandare], fornitori:FORN_EXTRA, ignora: mandaIgnora ? IGNORA : undefined});
     CANCELLATI = CANCELLATI.filter(c => !lapidiDaMandare.includes(c)); await kvSet('cancellati', CANCELLATI);
     const senzaPdf = DOCS.filter(d => !server[d.id] || !server[d.id].haPdf || server[d.id].cancellato);
     let i = 0;
