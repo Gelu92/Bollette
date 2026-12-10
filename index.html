@@ -387,6 +387,7 @@ async function importa(files, opz={}){
     };
     // stessa bolletta già presente con nome di file diverso?
     if (d.importo && d.dataDoc && DOCS.some(x => x.fornitore===d.fornitore && x.importo===d.importo && x.dataDoc===d.dataDoc && x.tipo===d.tipo)){ doppi++; continue; }
+    if (d.tipo==='bolletta' && d.fornitore && d.scadenza && [...DOCS, ...nuovi].some(x => x.tipo==='bolletta' && x.fornitore===d.fornitore && x.scadenza===d.scadenza && (x.importo==null || d.importo==null || x.importo===d.importo))){ doppi++; continue; }
     d.nomeFile = nomeFile(d);
     await salvaDoc(d); DOCS.push(d); nuovi.push(d);
   }
@@ -408,6 +409,12 @@ function prossimoDaControllare(){
 function bolletteAperte(escludi){ return DOCS.filter(d => d.tipo==='bolletta' && d.stato==='da pagare' && d.id!==escludi); }
 function abbinamento(p){
   if (p.numero){ const b = DOCS.find(x => x.tipo==='bolletta' && x.numero===p.numero && !x.ricevutaId && x.id!==p.id); if (b) return b; }
+  if (p.fornitore){
+    const t0 = new Date((p.dataDoc||oggi())+'T12:00');
+    const senza = DOCS.filter(x => x.tipo==='bolletta' && x.importo==null && !x.ricevutaId && x.fornitore===p.fornitore && x.scadenza && Math.abs(new Date(x.scadenza+'T12:00') - t0) < 40*86400000)
+      .sort((a,b) => Math.abs(new Date(a.scadenza) - t0) - Math.abs(new Date(b.scadenza) - t0));
+    if (senza.length) return senza[0];
+  }
   if (p.importo == null) return null;
   const cand = bolletteAperte().filter(b => b.importo != null && Math.abs(b.importo - p.importo) < 0.02);
   cand.sort((a,b) => (a.fornitore===p.fornitore?0:1) - (b.fornitore===p.fornitore?0:1) || (a.scadenza||'').localeCompare(b.scadenza||''));
@@ -521,7 +528,7 @@ async function collega(ricevuta, idBolletta){
   ricevuta.collegatoA = idBolletta;
   if (idBolletta){
     const b = DOCS.find(x=>x.id===idBolletta);
-    if (b){ b.stato = 'pagata'; b.ricevutaId = ricevuta.id; b.dataPagamento = ricevuta.dataDoc || oggi(); await salvaDoc(b); }
+    if (b){ b.stato = 'pagata'; b.ricevutaId = ricevuta.id; b.dataPagamento = ricevuta.dataDoc || oggi(); if (b.importo == null && ricevuta.importo != null){ b.importo = ricevuta.importo; b.nomeFile = nomeFile(b); } await salvaDoc(b); }
   }
 }
 
@@ -767,6 +774,11 @@ function collegaEventi(){
   document.addEventListener('drop', e => importa(e.dataTransfer.files));
   await disegna();
   aggiornaIndicatore(); sincronizza(false);
+  setTimeout(async () => {   // recupero il numero fattura dei documenti letti prima
+    for (const d of DOCS.filter(x => x.numero === undefined && x.letto && x.blob)){
+      try { const info = analizzaTesto(await testoDaPdf(await d.blob.arrayBuffer()), FORN_EXTRA); d.numero = info.numero; await salvaDoc(d); } catch(e){}
+    }
+  }, 5000);
 
   // PDF condivisi dal telefono (Gmail, Download, app della banca…)
   if (location.search.includes('condiviso=1')){
