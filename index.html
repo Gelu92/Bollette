@@ -136,6 +136,9 @@ const FORNITORI_BASE = [
  ['eBay',['ebay'],'Acquisti'],
  ['Zalando',['zalando'],'Acquisti'],
  ['PayPal',['paypal'],'Acquisti'],
+ ['INPS',['inps','istituto nazionale della previdenza'],'Entrate'],
+ ['Cofidis',['cofidis'],'Banca'],
+ ['Sella Personal Credit',['sella personal credit'],'Banca'],
 ];
 const BANCHE = [
  ['Intesa Sanpaolo',['intesa sanpaolo']],['UniCredit',['unicredit']],['BPER',['bper banca','bper']],
@@ -214,11 +217,11 @@ function periodoDi(t){
 }
 function analizzaTesto(testoOriginale, fornitoriExtra){
   const t = (testoOriginale||'').toLowerCase().replace(/ /g,' ').replace(/[ \t]+/g,' ');
-  const r = {fornitore:'', categoria:'Altro', tipo:'bolletta', importo:null, dataDoc:null, scadenza:null, addebitoAuto:false, periodoDa:null, periodoA:null};
+  const r = {fornitore:'', categoria:'Altro', tipo:'bolletta', importo:null, dataDoc:null, scadenza:null, addebitoAuto:false, periodoDa:null, periodoA:null, numero:null};
   if (!t.trim()) return r;
 
   // Tipo: ricevuta di pagamento o bolletta/fattura
-  const parolePag = /(data (del )?versamento|versamento n|pagamento [eè] andato a buon fine|metodo di pagamento|pagato con|ricevuta (di |del )?(pagamento|bonifico)|esito (dell'|del )?(operazione|pagamento)|bonifico (sepa )?(eseguito|disposto|effettuato)|pagamento (eseguito|effettuato|riuscito)|quietanza|disposizione di bonifico|contabile|cro\b|trn\b|ricevuta f24|delega f24 pagata)/;
+  const parolePag = /(aver pagato|importo pagato|data di pagamento|avvenuto pagamento|effettuato il pagamento|pagamento pos|[eè] stato eseguito|data (del )?versamento|versamento n|pagamento [eè] andato a buon fine|metodo di pagamento|pagato con|ricevuta (di |del )?(pagamento|bonifico)|esito (dell'|del )?(operazione|pagamento)|bonifico (sepa )?(eseguito|disposto|effettuato)|pagamento (eseguito|effettuato|riuscito)|quietanza|disposizione di bonifico|contabile|cro\b|trn\b|ricevuta f24|delega f24 pagata)/;
   const paroleBoll = /(totale da pagare|importo da pagare|bolletta|fattura n|numero fattura|n\. fattura|periodo di fatturazione|scadenza)/;
   const daPagare = /(totale da pagare|importo da pagare|periodo di fatturazione)/.test(t);
   if (!daPagare && /(accredito (dello )?stipendio|a tuo favore|a vostro favore|bonifico (in entrata|ricevuto)|cedolino|busta paga|netto in busta|accredito)/.test(t) && !/addebito/.test(t)) r.tipo = 'entrata';
@@ -260,7 +263,7 @@ function analizzaTesto(testoOriginale, fornitoriExtra){
 
   // Importo
   r.importo = importoDopo(t, r.tipo !== 'bolletta'
-    ? ['netto (?:a pagare|in busta|del mese)','importo accreditato','importo (?:del )?bonifico','importo (?:dell\'|della )?operazione','importo pagato','importo addebitato','importo totale','totale (?:delega|pagato|addebitato)','saldo finale','importo','totale']
+    ? ['importo totale del mandato','importo netto del pagamento','importo pagato','pagamento (?:pos )?di','netto (?:a pagare|in busta|del mese)','importo accreditato','importo (?:del )?bonifico','importo (?:dell\'|della )?operazione','importo pagato','importo addebitato','importo totale','totale (?:delega|pagato|addebitato)','saldo finale','importo','totale']
     : ['totale da pagare','importo da pagare','totale bolletta','totale fattura','totale documento','totale da versare','importo totale','totale a debito','saldo da pagare','importo','totale']);
   if (r.importo == null){
     const re = new RegExp('(?:€|eur|euro)\\s?' + NUM + '|' + NUM + '\\s?(?:€|eur\\b|euro)','gi');
@@ -273,12 +276,15 @@ function analizzaTesto(testoOriginale, fornitoriExtra){
   if (r.tipo === 'entrata') r.categoria = 'Entrate';
   r.scadenza = r.tipo !== 'bolletta' ? null : scadenzaDi(t, ['quando scade\\??','data di scadenza','data scadenza','scadenza(?: (?:pagamento|fattura|bolletta))?','scade il','da pagare entro','pagare entro','entro il']);
   r.dataDoc = dataDopo(t, r.tipo !== 'bolletta'
-    ? ['data (?:del )?versamento','data e ora','data (?:di )?accredito','data contabile','data (?:di )?esecuzione','data operazione','data (?:di )?addebito','data (?:del )?pagamento','data valuta','eseguit[oa] il','in data','data']
+    ? ['data (?:di |del )?pagamento','data (?:del )?versamento','data e ora','data (?:di )?accredito','data contabile','data (?:di )?esecuzione','data operazione','data (?:di )?addebito','data (?:del )?pagamento','data valuta','eseguit[oa] il','in data','data']
     : ['data (?:di )?emissione','emess[oa] il','data documento','data fattura','fattura (?:n\\.?|numero)[^0-9]{0,3}[\\w\\/\\-]+ del','del']);
   if (!r.dataDoc){
     const m = new RegExp(DATA,'i').exec(t);
     if (m) r.dataDoc = isoDaMatch(m,0);
   }
+  const nf = /(?:n\.?\s*fattura|numero (?:della )?fattura|fattura (?:elettronica )?n\.?|bolletta n\.?|fattura n°)\s*[:°]?\s*([a-z0-9][a-z0-9\/\-]{5,})/.exec(t);
+  r.numero = nf ? nf[1].toUpperCase() : null;
+  if (!r.fornitore){ const pr = /presso ([a-z0-9][a-z0-9 .&'\-]{2,40}?) (?:è|e') stato/.exec(t); if (pr) r.fornitore = pr[1].replace(/\b\w/g, c => c.toUpperCase()); }
   if (r.tipo === 'bolletta'){ const p = periodoDi(t); if (p){ r.periodoDa = p.da; r.periodoA = p.a; } }
   if (r.tipo === 'bolletta') r.addebitoAuto = /(addebito diretto|domiciliazione bancaria|domiciliazione|addebito sul (?:conto|c\/c)|addebito automatico|\bsdd\b|\brid\b)/.test(t);
   return r;
@@ -401,6 +407,7 @@ function prossimoDaControllare(){
 // ---------- Scheda (controlla / modifica) ----------
 function bolletteAperte(escludi){ return DOCS.filter(d => d.tipo==='bolletta' && d.stato==='da pagare' && d.id!==escludi); }
 function abbinamento(p){
+  if (p.numero){ const b = DOCS.find(x => x.tipo==='bolletta' && x.numero===p.numero && !x.ricevutaId && x.id!==p.id); if (b) return b; }
   if (p.importo == null) return null;
   const cand = bolletteAperte().filter(b => b.importo != null && Math.abs(b.importo - p.importo) < 0.02);
   cand.sort((a,b) => (a.fornitore===p.fornitore?0:1) - (b.fornitore===p.fornitore?0:1) || (a.scadenza||'').localeCompare(b.scadenza||''));
@@ -410,7 +417,7 @@ function apriScheda(d, inCoda){
   const nomiForn = [...new Set([...FORN_EXTRA.map(f=>f.nome), ...FORNITORI_BASE.map(f=>f[0]), ...BANCHE.map(b=>b[0]), ...DOCS.map(x=>x.fornitore).filter(Boolean)])].sort();
   const match = d.tipo==='pagamento' && !d.collegatoA && d.daControllare ? abbinamento(d) : null;
   const sel = d.collegatoA || (match && match.id) || '';
-  const aperte = bolletteAperte().concat(d.collegatoA ? DOCS.filter(x=>x.id===d.collegatoA) : []);
+  const aperte = bolletteAperte().concat(DOCS.filter(x => (x.id===d.collegatoA || (match && x.id===match.id)) && x.stato!=='da pagare'));
   $('#dlgTitolo').textContent = inCoda ? 'Controlla i dati' : 'Modifica';
   $('#dlgConta').textContent = inCoda ? `${coda.indexOf(d.id)+1} di ${coda.length}` : '';
   $('#dlgCorpo').innerHTML = `
