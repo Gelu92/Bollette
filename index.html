@@ -233,8 +233,10 @@ function analizzaTesto(testoOriginale, fornitoriExtra){
   const parolePag = /(aver pagato|importo pagato|data di pagamento|avvenuto pagamento|effettuato il pagamento|pagamento pos|[eè] stato eseguito|data (del )?versamento|versamento n|pagamento [eè] andato a buon fine|metodo di pagamento|pagato con|ricevuta (di |del )?(pagamento|bonifico)|esito (dell'|del )?(operazione|pagamento)|bonifico (sepa )?(eseguito|disposto|effettuato)|pagamento (eseguito|effettuato|riuscito)|quietanza|disposizione di bonifico|contabile|cro\b|trn\b|ricevuta f24|delega f24 pagata)/;
   const paroleBoll = /(totale da pagare|importo da pagare|bolletta|fattura n|numero fattura|n\. fattura|periodo di fatturazione|scadenza)/;
   const daPagare = /(totale da pagare|importo da pagare|periodo di fatturazione)/.test(t);
-  if (!daPagare && /(accredito (dello )?stipendio|a tuo favore|a vostro favore|bonifico (in entrata|ricevuto)|cedolino|busta paga|netto in busta|accredito)/.test(t) && !/addebito/.test(t)) r.tipo = 'entrata';
-  else if (parolePag.test(t) && !daPagare) r.tipo = 'pagamento';
+  const testa = t.slice(0, 250);   // oggetto dell'email e prime righe
+  if (!daPagare && /(hai ricevuto un pagamento|hai ricevuto denaro|ti ha inviato|conferma (?:del )?rimborso|rimborso (?:effettuato|emesso|completato|accreditato)|ti abbiamo rimborsato)/.test(testa)) r.tipo = 'entrata';
+  else if (!daPagare && /(accredito (dello )?stipendio|a tuo favore|a vostro favore|bonifico (in entrata|ricevuto)|cedolino|busta paga|netto in busta|accredito)/.test(t) && !/addebito/.test(t)) r.tipo = 'entrata';
+  else if ((parolePag.test(t) || /andato a buon fine|pagamento (?:finale )?di [\d.,]+ ?€ (?:completato|[eè] stato ricevuto)/.test(t)) && !daPagare) r.tipo = 'pagamento';
   else if (!paroleBoll.test(t) && /(bonifico|addebito|pagamento)/.test(t) && /(beneficiario|ordinante|data esecuzione|data operazione)/.test(t)) r.tipo = 'pagamento';
 
   // Fornitore: quello che compare per primo nel testo
@@ -288,12 +290,13 @@ function analizzaTesto(testoOriginale, fornitoriExtra){
   // Avviso di un addebito che deve ancora avvenire (es. rate Klarna, rinnovi): è un promemoria
   const prom2 = /(prossimo pagamento|pagamento programmato|sta per arrivare|saranno addebitat|sar[aà] addebitat|verr(?:anno|[aà]) addebitat|addebiteremo|ti addebiteremo|rinnovo automatico il|prossimo addebito|prossima rata)/;
   const inizio = t.slice(0, 400);   // conta l'oggetto/titolo, non le note in fondo
-  if (r.tipo !== 'entrata' && !daPagare && prom2.test(inizio) && !/(ricevuta|rendiconto|estratto conto|abbiamo ricevuto|pagamento ricevuto|grazie per (il|aver)|ultimo pagamento|pagamento (eseguito|effettuato|riuscito|completato))/.test(inizio)) {
+  if (r.tipo !== 'entrata' && !daPagare && prom2.test(inizio) && !/(ricevuta|estratto conto|abbiamo ricevuto|pagamento ricevuto|grazie per (il|aver)|ultimo pagamento|pagamento (eseguito|effettuato|riuscito|completato))/.test(inizio)) {
     r.tipo = 'promemoria';
     const mi = new RegExp(NUM + '\\s?(?:€|eur|euro)\\s+(?:saranno|sar[aà]|verranno|verr[aà])\\s+addebitat','i').exec(t)
-            || new RegExp('(?:prossim[oa] (?:pagamento|rata|addebito)|importo della rata|rata di)[^0-9\\-]{0,40}?' + NUM,'i').exec(t);
+            || new RegExp('(?:prossim[oa] (?:pagamento|rata|addebito)|importo della rata|rata(?: mensile)? di)[^0-9\\-]{0,40}?' + NUM,'i').exec(t);
     if (mi) r.importo = aNumero(mi[1]);
   }
+  if (r.tipo !== 'entrata' && /promemoria di pagamento|avviso di pagamento in scadenza/.test(testa) && !/ricevuta/.test(testa)) r.tipo = 'promemoria';
   if (r.tipo === 'entrata') r.categoria = 'Entrate';
   r.scadenza = (r.tipo !== 'bolletta' && r.tipo !== 'promemoria') ? null : scadenzaDi(t, ['addebitat[ie][^.]{0,40}? il','addebiteremo[^.]{0,40}? il','prossim[oa] (?:pagamento|rata|addebito)[^0-9]{0,15}(?:\\d[\\d.,]*\\s*(?:€|eur)?\\s*)?(?:il|in data)','riscuotere[^.]{0,60}? il','tenteremo[^.]{0,60}? il','quando scade\\??','data di scadenza','data scadenza','scadenza(?: (?:pagamento|fattura|bolletta))?','scade il','da pagare entro','pagare entro','entro il']);
   r.dataDoc = dataDopo(t, (r.tipo !== 'bolletta' && r.tipo !== 'promemoria')
@@ -361,6 +364,17 @@ function dettagliExtra(testoOriginale, nome, tipo, fornitore){
 }
 function completaInfo(info, testo, nome){
   Object.assign(info, dettagliExtra(testo, nome, info.tipo, info.fornitore));
+  // il fornitore scritto nell'oggetto dell'email vince (es. "COFIDIS - Rendiconto" anche se nel testo c'è Amazon)
+  const ogg = (info.oggetto || '').toLowerCase();
+  if (ogg) for (const [n, parole, cat] of FORNITORI_BASE){ if (parole.some(p => trovaParola(ogg, p) >= 0)){ if (n !== info.fornitore){ info.fornitore = n; if (info.tipo !== 'entrata') info.categoria = cat; } break; } }
+  // "il 05 addebiteremo la rata": solo il giorno, il mese lo ricavo dalla data dell'email
+  const t = (testo||'').toLowerCase();
+  const mg = /\bil (\d{1,2}) addebiteremo/.exec(t);
+  if (!info.scadenza && mg && (info.dataEmail || info.dataDoc)){
+    const base = new Date((info.dataEmail || info.dataDoc) + 'T12:00'), g = +mg[1];
+    const d = new Date(base.getFullYear(), base.getMonth() + (g <= base.getDate() ? 1 : 0), g, 12);
+    info.scadenza = d.toISOString().slice(0,10);
+  }
   // la data del documento non deve essere la scadenza: in quel caso uso la data dell'email
   if (info.dataEmail && (!info.dataDoc || (info.scadenza && info.dataDoc === info.scadenza && info.dataEmail < info.scadenza))) info.dataDoc = info.dataEmail;
   return info;
@@ -446,7 +460,7 @@ async function importa(files, opz={}){
   files = [...files].filter(f => f.type === 'application/pdf' || /\.pdf$/i.test(f.name));
   if (!files.length){ if (!opz.silenzioso) toast('Nessun PDF trovato'); return []; }
   toast(`Leggo ${files.length} PDF…`, 60000);
-  let doppi = 0, nuovi = [], ignorati = 0;
+  let doppi = 0, nuovi = [], ignorati = 0, aggiornati = 0;
   for (const f of files){
     const buf = await f.arrayBuffer();
     const hash = await impronta(buf);
@@ -465,12 +479,32 @@ async function importa(files, opz={}){
     };
     // stessa bolletta già presente con nome di file diverso?
     if (d.importo && d.dataDoc && DOCS.some(x => x.fornitore===d.fornitore && x.importo===d.importo && x.dataDoc===d.dataDoc && x.tipo===d.tipo)){ doppi++; continue; }
-    if (d.tipo==='bolletta' && d.fornitore && d.scadenza && [...DOCS, ...nuovi].some(x => x.tipo==='bolletta' && x.fornitore===d.fornitore && x.scadenza===d.scadenza && (x.importo==null || d.importo==null || x.importo===d.importo))){ doppi++; continue; }
+    if (d.tipo==='bolletta' && d.fornitore && d.scadenza){
+      const x = [...DOCS, ...nuovi].find(x => x.tipo==='bolletta' && x.fornitore===d.fornitore && x.scadenza===d.scadenza && (x.importo==null || d.importo==null || Math.abs(x.importo-d.importo) < 0.02));
+      if (x){
+        // stessa bolletta: se il PDF nuovo è più completo (es. bolletta dettagliata al posto dell'avviso email) lo tengo io
+        const piu = c => (c.importo!=null) + !!c.periodoDa + !!c.numero + (c.letto ? 1 : 0);
+        if (piu(d) > piu(x)){
+          // nuovo documento (così il PDF nuovo va anche sul Drive) che prende il posto del vecchio
+          const n = {...x, id: d.id, blob: d.blob, hash: d.hash, nomeOriginale: d.nomeOriginale, letto: d.letto, salvatoIn: null,
+            importo: d.importo ?? x.importo, periodoDa: d.periodoDa || x.periodoDa, periodoA: d.periodoA || x.periodoA,
+            numero: d.numero || x.numero, dataDoc: d.dataDoc || x.dataDoc, addebitoAuto: d.addebitoAuto || x.addebitoAuto};
+          n.nomeFile = nomeFile(n);
+          const r = x.ricevutaId && DOCS.find(y => y.id === x.ricevutaId);
+          if (r){ r.collegatoA = n.id; await salvaDoc(r); }
+          x.ricevutaId = null; x.collegatoA = null;
+          if (DOCS.includes(x)){ await cancellaDoc(x.id); DOCS = DOCS.filter(y => y !== x); if (SYNC.url){ CANCELLATI.push({id:x.id, agg:Date.now(), cancellato:true}); await kvSet('cancellati', CANCELLATI); } }
+          const k = nuovi.indexOf(x); if (k >= 0) nuovi.splice(k, 1, n); else aggiornati++;
+          await salvaDoc(n); DOCS.push(n);
+        } else doppi++;
+        continue;
+      }
+    }
     d.nomeFile = nomeFile(d);
     await salvaDoc(d); DOCS.push(d); nuovi.push(d);
   }
-  if (nuovi.length) await abbinaTutto();
-  toast(`${nuovi.length} nuovi` + (doppi ? `, ${doppi} già presenti (saltati)` : '') + (ignorati ? `, ${ignorati} ignorati` : ''));
+  if (nuovi.length || aggiornati) await abbinaTutto();
+  toast(`${nuovi.length} nuovi` + (doppi ? `, ${doppi} già presenti (saltati)` : '') + (ignorati ? `, ${ignorati} ignorati` : '') + (aggiornati ? `, ${aggiornati} bollett${aggiornati>1?'e completate':'a completata'} col PDF dettagliato` : ''));
   disegna();
   if (opz.dalleEmail){ if (nuovi.length) toast(`📧 ${nuovi.length} nuov${nuovi.length>1?'i documenti':'o documento'} dalle email: da controllare`, 5000); return nuovi; }
   coda = nuovi.map(d => d.id);
@@ -784,7 +818,7 @@ function rigaArch(d){
   let su = '', giu = '', imp = euro(d.importo), cl = '';
   if (d.tipo === 'bolletta'){
     su = `📄 Bolletta${d.periodoDa ? ' ' + periodoTesto(d) : ''}${d.scadenza ? ' · scad. ' + dataIt(d.scadenza) : ''}`;
-    if (d.stato === 'pagata') giu = `<span class="ok">✅ Pagata il ${dataIt(r ? r.dataDoc : d.dataPagamento)}${r && r.pagatoCon ? ' · ' + esc(r.pagatoCon) : ''}${r ? ' · <a href="#" data-pdf="' + r.id + '">ricevuta</a>' : (d.addebitoAuto ? ' · addebito sul conto' : ' · senza ricevuta')}</span>`;
+    if (d.stato === 'pagata') giu = `<span class="ok">✅ Pagata il ${dataIt(r ? r.dataDoc : d.dataPagamento)}${r && r.pagatoCon ? ' · ' + esc(r.pagatoCon) : ''}${r ? ' · <a href="#" data-pdf="' + r.id + '">ricevuta</a>' : (d.pagatoCon ? ' · ' + esc(d.pagatoCon) : d.addebitoAuto ? ' · addebito sul conto' : ' · senza ricevuta')}</span>`;
     else if (d.scadenza){ const g = giorniA(d.scadenza); giu = g < 0 ? `<span class="ko">⚠️ Scaduta da ${-g} gg</span>` : `<span class="attesa">⏳ Da pagare · ${g === 0 ? 'scade oggi' : 'tra ' + g + ' gg'}</span>`; }
     else giu = '<span class="attesa">⏳ Da pagare</span>';
   } else if (d.tipo === 'promemoria'){
