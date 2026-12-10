@@ -92,7 +92,7 @@ h3{margin:4px 0 8px}
 
 <script>
 /*PARSER-START*/
-const CATEGORIE = ['Luce','Gas','Luce e gas','Acqua','Telefono e internet','Rifiuti e tasse','Auto e bollo','Abbonamenti','Acquisti','Affitto','Assicurazione','Fornitori bar','Entrate','Banca','Altro'];
+const CATEGORIE = ['Luce','Gas','Luce e gas','Acqua','Telefono e internet','Rifiuti e tasse','Auto e bollo','Abbonamenti','Acquisti','Affitto','Assicurazione','Fornitori bar','Entrate','Banca','Rate e finanziamenti','Altro'];
 const FORNITORI_BASE = [
  ['Enel',['enel energia','servizio elettrico nazionale','enel'],'Luce'],
  ['A2A',['a2a energia','a2a'],'Luce e gas'],
@@ -508,7 +508,7 @@ function apriScheda(d, inCoda){
     <input id="sForn" list="listaForn" value="${esc(d.fornitore)}" placeholder="Es. Enel, TIM, Metro…">
     <datalist id="listaForn">${nomiForn.map(n=>`<option value="${esc(n)}">`).join('')}</datalist>
     <div class="due">
-      <div><label>Categoria</label><select id="sCat">${CATEGORIE.map(c=>`<option ${c===d.categoria?'selected':''}>${c}</option>`).join('')}</select></div>
+      <div><label>Categoria</label><select id="sCat">${[...CATEGORIE, ...(d.categoria && !CATEGORIE.includes(d.categoria) ? [d.categoria] : [])].map(c=>`<option ${c===d.categoria?'selected':''}>${esc(c)}</option>`).join('')}</select></div>
       <div><label>Importo (€)</label><input id="sImp" inputmode="decimal" value="${d.importo!=null?numIt(d.importo):''}"></div>
       <div><label>Data documento</label><input id="sData" type="date" value="${d.dataDoc||''}"></div>
       <div class="soloScad"><label>Scadenza</label><input id="sScad" type="date" value="${d.scadenza||''}"></div>
