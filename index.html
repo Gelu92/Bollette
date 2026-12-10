@@ -297,6 +297,7 @@ function analizzaTesto(testoOriginale, fornitoriExtra){
     if (mi) r.importo = aNumero(mi[1]);
   }
   if (r.tipo !== 'entrata' && /promemoria di pagamento|avviso di pagamento in scadenza/.test(testa) && !/ricevuta/.test(testa)) r.tipo = 'promemoria';
+  if (r.tipo === 'entrata' && r.importo == null){ const mw = /(?:ti ha inviato|hai ricevuto|accreditat[oi]) (\d+(?:[.,]\d{1,2})?) ?(?:euro\b|eur\b|€)/.exec(t); if (mw) r.importo = aNumero(mw[1]); }
   if (r.tipo === 'entrata') r.categoria = 'Entrate';
   r.scadenza = (r.tipo !== 'bolletta' && r.tipo !== 'promemoria') ? null : scadenzaDi(t, ['addebitat[ie][^.]{0,40}? il','addebiteremo[^.]{0,40}? il','prossim[oa] (?:pagamento|rata|addebito)[^0-9]{0,15}(?:\\d[\\d.,]*\\s*(?:€|eur)?\\s*)?(?:il|in data)','riscuotere[^.]{0,60}? il','tenteremo[^.]{0,60}? il','quando scade\\??','data di scadenza','data scadenza','scadenza(?: (?:pagamento|fattura|bolletta))?','scade il','da pagare entro','pagare entro','entro il']);
   r.dataDoc = dataDopo(t, (r.tipo !== 'bolletta' && r.tipo !== 'promemoria')
